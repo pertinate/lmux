@@ -1,0 +1,10 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=lmux
+Comment=Terminal multiplexer with persistent sessions
+Exec=lmux-app
+Icon=lmux
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=lmux

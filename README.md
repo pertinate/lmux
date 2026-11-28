@@ -1,0 +1,281 @@
+# lmux
+
+A terminal multiplexer for Linux, macOS and Windows, modelled on [cmux](https://github.com/manaflow-ai/cmux)
+and built with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui).
+
+- **Sessions persist.** Terminals belong to a background daemon, so closing the
+  window leaves them running. After a daemon restart or reboot, layout, working
+  directories and scrollback come back.
+- **Grouping.** Collapsible groups of workspaces, each with split panes and tabs.
+- **Scriptable.** The `lmux` CLI creates terminals, types into them, reads their
+  screens and more.
+- **Notifications.** Panes and workspaces light up when a program wants attention.
+
+## Platforms
+
+Linux is the primary platform. macOS and Windows builds are **experimental**:
+
+| | macOS | Windows |
+|---|---|---|
+| Listening ports in the sidebar | No | No |
+| Desktop notifications | Yes | No |
+| Working directory tracking | Yes | Not in PowerShell |
+| Save on logout | Yes | Periodic saves only |
+
+On macOS, Cmd+C, V, N, T, W, D and zoom work in addition to the keys below.
+Release builds are not notarised, so macOS blocks them until allowed under
+Privacy & Security.
+
+## Install from source (Linux)
+
+`rustup` is needed (the toolchain is pinned in `rust-toolchain.toml`) and the
+usual GPUI system libraries: Vulkan, Wayland and/or X11, xkbcommon, fontconfig.
+
+```sh
+cargo build --release
+install -Dm755 -t ~/.local/bin target/release/{lmux,lmuxd,lmux-app}
+install -Dm644 -t ~/.local/share/applications dist/lmux.desktop
+install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps dist/lmux.svg
+```
+
+Keep the three binaries in the same directory. Then run `lmux`. The daemon
+starts by itself and keeps running after the window closes, so after upgrading,
+restart it: use the banner in the app, or `lmux shutdown`. This ends running
+programs; layout and scrollback are restored.
+
+### AppImage
+
+Download `linuxdeploy-x86_64.AppImage` from the
+[linuxdeploy releases](https://github.com/linuxdeploy/linuxdeploy/releases), make
+it executable, then:
+
+```sh
+LINUXDEPLOY=~/Downloads/linuxdeploy-x86_64.AppImage sh dist/appimage.sh
+```
+
+The result is `target/appimage/lmux-<version>-x86_64.AppImage`. linuxdeploy may
+fetch its output plugin while running.
+
+Running the file opens the app, and arguments go to the CLI
+(`./lmux-*.AppImage tree`). The daemon has to outlive the image's mount, so it
+and the CLI are copied to `~/.local/share/lmux/bin` before it starts.
+
+An AppImage only runs on systems whose glibc is at least as new as the build
+machine's. To share it, build on the oldest distribution you want to support
+(for example in an Ubuntu 24.04 container or CI runner).
+
+## Concepts
+
+```
+group ─ workspace ─ pane (split) ─ terminal (tab)
+```
+
+Middle-click a tab or sidebar entry to close it. The `+` on a group or on
+"Ungrouped" opens a terminal there. Right-click a workspace or group for its menu. Drag workspaces onto a group, onto
+another workspace (to reorder), or onto "Ungrouped". Double-click a workspace or
+tab to rename it. Drag dividers to resize.
+
+Name a tab by double-clicking it, pressing F2 or from its right-click menu, or
+with `--name` when creating it and `lmux rename NAME -s ID` afterwards. An empty
+name restores the automatic title.
+
+## Rearranging terminals
+
+Drag a tab, or a sidebar entry, over the terminal area. A highlight shows where
+it will land:
+
+| Drop on | Result |
+|---|---|
+| The middle of a pane | Joins it as a tab |
+| One side of a pane | Splits that pane only |
+| The outer edge of the whole area | Spans all panes, e.g. below two side by side |
+
+To drag a sidebar entry onto another, select the destination first. Dragging a
+tab onto "Ungrouped" or a group header gives it an entry of its own; onto an
+entry, it joins that entry. Programs keep running throughout. The CLI
+equivalent:
+
+```sh
+lmux move-terminal -s 5 --to 2 --side down          # under terminal 2
+lmux move-terminal -s 5 --to 2 --side down --full   # under its whole layout
+lmux move-terminal -s 5 --to 2                      # a tab beside it
+lmux move-terminal -s 5 --detach                    # its own sidebar entry
+```
+
+## Group settings
+
+Right-click a group and choose **Settings…**, or use the CLI:
+
+```sh
+lmux new-group api --cwd ~/code/api --color '#8fcf7a'
+lmux set-group api --command 'source .venv/bin/activate'
+lmux set-group api              # show the settings
+lmux set-group api --cwd ''     # clear one
+```
+
+New workspaces, tabs and splits in the group start in its working directory and
+run its startup command. `--cwd` and `--command` on an individual terminal take
+precedence. Terminals that are already open are not changed, and the startup
+command is not re-run when sessions are restored.
+
+## Keys
+
+| Keys | Action |
+|---|---|
+| Ctrl+Shift+N / G | New workspace / group |
+| Ctrl+Shift+R / Q | Rename / close workspace |
+| Ctrl+PageUp / PageDown | Previous / next workspace |
+| Ctrl+Alt+1…9 | Go to workspace |
+| Ctrl+Shift+T / W | New / close tab |
+| Ctrl+Tab, Ctrl+Shift+Tab | Next / previous tab |
+| F2 | Rename tab |
+| Ctrl+Shift+D / E | Split right / down |
+| Ctrl+Alt+arrows | Focus pane |
+| Ctrl+Shift+B / I | Toggle sidebar / notifications |
+| Ctrl+Shift+U | Jump to latest unread |
+| Ctrl+Shift+C / V | Copy / paste |
+| Shift+PageUp / PageDown / Home / End | Scroll |
+| Ctrl+Shift+K | Clear scrollback |
+| Ctrl+= / - / 0 | Font size |
+
+Ctrl+click opens a link. Shift bypasses a program's mouse capture. F2 and the
+Ctrl shortcuts above are not passed to programs in the terminal.
+
+## CLI
+
+```sh
+# Create things. Each prints the new id.
+id=$(lmux new-terminal --command 'npm run dev' --background)  # ungrouped
+lmux new-terminal --group work --name server                   # in a group
+lmux new-tab --workspace api                                   # tab in a workspace
+lmux new-split right --command htop
+lmux new-workspace api --group work --cwd ~/code/api
+
+# Drive a terminal.
+lmux send -s "$id" 'echo hello' --enter
+lmux send-key -s "$id" ctrl+c
+lmux read-screen -s "$id" --lines 20
+lmux focus "$id"
+lmux close -s "$id"
+
+# Organise.
+lmux tree                       # add --json for scripts
+lmux move-workspace api --group backend
+lmux rename-workspace 'API server' -w api
+
+# Report from scripts and agents.
+lmux notify --title Build --body 'finished'
+lmux set-status tests passing --color '#8fcf7a'
+lmux set-progress 0.4 --label compiling
+lmux log 'deployed' --level success
+```
+
+`read-screen` prints the other terminal's contents where you run it; nothing is
+typed there.
+
+Inside an lmux terminal, commands default to that terminal and its workspace
+(`LMUX_SURFACE_ID`, `LMUX_WORKSPACE_ID`); elsewhere, to whatever is focused. Pass
+`-s` when you mean another terminal. `lmux help` lists everything.
+
+Programs can also notify with the OSC 9, 777 or 99 escape sequences.
+
+### Restoring programs
+
+Running programs cannot survive a daemon restart, but a terminal can be told what
+to run when it is restored:
+
+```sh
+lmux set-resume 'claude --continue'
+lmux set-resume --clear
+```
+
+### Claude Code notifications
+
+In `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      { "hooks": [{ "type": "command", "command": "lmux notify -t 'Claude Code' -b 'Needs your attention'" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "lmux notify -t 'Claude Code' -b 'Finished'" }] }
+    ]
+  }
+}
+```
+
+## Configuration
+
+`~/.config/lmux/config.toml`, all optional:
+
+```toml
+font_family = "JetBrainsMono Nerd Font"  # default: fontconfig's monospace
+font_size = 14.0
+scrollback_lines = 10000
+history_megabytes = 4         # raw output saved per terminal
+shell = "/usr/bin/zsh"        # default: $SHELL
+desktop_notifications = true  # uses notify-send
+```
+
+Restart the daemon to apply shell and history settings.
+
+## Files and security
+
+| Path | Contents |
+|---|---|
+| `$XDG_RUNTIME_DIR/lmux/lmux.sock` | Control socket |
+| `~/.local/share/lmux/state.json` | Layout |
+| `~/.local/share/lmux/sessions/` | Terminal output |
+| `~/.local/share/lmux/lmuxd.log` | Daemon errors |
+
+macOS uses `/tmp/lmux-<uid>/lmux.sock` for the socket. Windows keeps the socket
+and data in `%LOCALAPPDATA%\lmux` and the config in `%APPDATA%\lmux`.
+
+Anything running as your user can control lmux through the socket; other users
+cannot. Saved output is **unencrypted** and includes anything printed to the
+terminal, secrets too. `lmux clear-history` erases a terminal's copy, and closing
+a terminal deletes it. `LMUX_SOCKET_PATH`, `LMUX_DATA_DIR` and `LMUX_CONFIG`
+override the locations.
+
+## Architecture
+
+| Crate | Role |
+|---|---|
+| `lmux-core` | Session model, protocol, client |
+| `lmux-daemon` | `lmuxd`: PTYs, headless emulators, persistence |
+| `lmux-cli` | `lmux` |
+| `lmux-app` | The GPUI window |
+
+The socket speaks newline-delimited JSON, so other tools can use it directly:
+
+```json
+{"id":1,"method":"send_text","params":{"surface":3,"text":"ls\n"}}
+```
+
+See `crates/lmux-core/src/protocol.rs` for all methods. Run the tests with
+`cargo test`; they start isolated daemons with real shells.
+
+GPUI is pinned to a Zed commit in `Cargo.toml`.
+
+## Releasing
+
+CI checks every pull request on Linux, macOS and Windows. To release, set
+`version` in `Cargo.toml`, commit, then push a tag:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The release workflow builds an AppImage, a macOS app (Apple silicon) and a
+Windows zip, and drafts a release with checksums for you to review and publish.
+It can also be run by hand from the Actions tab to test packaging.
+
+`sh .github/setup-repo.sh` applies the branch, tag and Actions protections.
+
+## Not (yet) ported from cmux
+
+In-app browser, SSH workspaces, command palette, search in scrollback, pull
+request status, Ghostty theme import, automatic agent session resume, the kitty
+keyboard protocol and inline images.
