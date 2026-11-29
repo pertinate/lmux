@@ -43,6 +43,9 @@ actions!(
 );
 
 const PADDING: f32 = 4.0;
+/// Width kept at the right edge for the scrollbar, whether or not it shows, so
+/// that its appearing does not resize the terminal.
+const SCROLLBAR: f32 = 10.0;
 /// How long a new size must hold before the program is told.
 const RESIZE_DELAY: Duration = Duration::from_millis(60);
 
@@ -77,6 +80,8 @@ impl Dimensions for Size {
 /// Where the grid was last painted.
 #[derive(Clone, Copy)]
 struct Geometry {
+    /// The whole element, grid and scrollbar.
+    bounds: Bounds<Pixels>,
     origin: Point<Pixels>,
     cell: gpui::Size<Pixels>,
 }
@@ -101,6 +106,11 @@ pub struct TerminalView {
     /// A button held while the program is receiving mouse events.
     reporting: Option<u8>,
     last_report: Option<(usize, usize)>,
+    /// While the scrollbar thumb is dragged: how far below its top it was
+    /// grabbed.
+    grabbed: Option<f32>,
+    /// The pointer is over the scrollbar.
+    over_scrollbar: bool,
     /// Unconsumed scroll distance, in lines.
     scroll: f32,
     /// Text being composed by an input method.
@@ -150,6 +160,7 @@ struct Painted {
     cursor: Option<(Bounds<Pixels>, CursorShape)>,
     /// The character under a block cursor, drawn over it.
     cursor_text: Option<(Point<Pixels>, ShapedLine)>,
+    scrollbar: Option<(Bounds<Pixels>, Hsla)>,
     line_height: Pixels,
 }
 
@@ -171,6 +182,8 @@ impl TerminalView {
             selecting: false,
             reporting: None,
             last_report: None,
+            grabbed: None,
+            over_scrollbar: false,
             scroll: 0.0,
             marked: String::new(),
         }
@@ -341,6 +354,41 @@ impl TerminalView {
         )
     }
 
+    /// The thumb as (top, height), relative to the top of the element.
+    fn thumb(&self) -> Option<(f32, f32)> {
+        let track = f32::from(self.geometry?.bounds.size.height);
+        let grid = self.term.grid();
+        input::thumb(
+            track,
+            grid.screen_lines(),
+            grid.history_size(),
+            grid.display_offset(),
+        )
+    }
+
+    /// Whether `position` is on a scrollbar that is showing.
+    fn on_scrollbar(&self, position: Point<Pixels>) -> bool {
+        self.thumb().is_some()
+            && self.geometry.is_some_and(|g| {
+                g.bounds.contains(&position) && position.x >= g.bounds.right() - px(SCROLLBAR)
+            })
+    }
+
+    /// Scrolls so that the grabbed part of the thumb follows the pointer.
+    fn drag_thumb(&mut self, position: Point<Pixels>, grabbed: f32, cx: &mut Context<Self>) {
+        let (Some(g), Some((_, height))) = (self.geometry, self.thumb()) else {
+            return;
+        };
+        let offset = input::offset_at(
+            f32::from(position.y - g.bounds.top()) - grabbed,
+            f32::from(g.bounds.size.height),
+            height,
+            self.term.grid().history_size(),
+        );
+        let delta = offset as i32 - self.term.grid().display_offset() as i32;
+        self.scroll_by(Scroll::Delta(delta), cx);
+    }
+
     /// Whether mouse events go to the program (Shift overrides).
     fn wants_mouse(&self, modifiers: Modifiers) -> bool {
         self.term.mode().intersects(TermMode::MOUSE_MODE) && !modifiers.shift
@@ -404,6 +452,22 @@ impl TerminalView {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         cx.emit(Activated);
+        if self.on_scrollbar(event.position) {
+            if event.button == MouseButton::Left
+                && let (Some(g), Some((top, height))) = (self.geometry, self.thumb())
+            {
+                let y = f32::from(event.position.y - g.bounds.top());
+                // Pressing beside the thumb brings its middle to the pointer.
+                let grabbed = if (top..=top + height).contains(&y) {
+                    y - top
+                } else {
+                    height / 2.0
+                };
+                self.grabbed = Some(grabbed);
+                self.drag_thumb(event.position, grabbed, cx);
+            }
+            return;
+        }
         let Some((column, row, side)) = self.cell_at(event.position) else {
             return;
         };
@@ -450,6 +514,23 @@ impl TerminalView {
 
     /// Movement anywhere in the window, so that drags can leave the terminal.
     fn mouse_move(&mut self, event: &MouseMoveEvent, inside: bool, cx: &mut Context<Self>) {
+        let over = self.on_scrollbar(event.position);
+        if std::mem::replace(&mut self.over_scrollbar, over) != over {
+            cx.notify();
+        }
+        if let Some(grabbed) = self.grabbed {
+            if event.pressed_button == Some(MouseButton::Left) {
+                self.drag_thumb(event.position, grabbed, cx);
+                return;
+            }
+            // Released where we could not see it.
+            self.grabbed = None;
+            cx.notify();
+        }
+        // The program hears nothing of a pointer that is only on the scrollbar.
+        if over && !self.selecting && self.reporting.is_none() {
+            return;
+        }
         let Some((column, row, side)) = self.cell_at(event.position) else {
             return;
         };
@@ -484,6 +565,10 @@ impl TerminalView {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left && self.grabbed.take().is_some() {
+            cx.notify();
+            return;
+        }
         if let Some(button) = self.reporting.take() {
             if let Some((column, row, _)) = self.cell_at(event.position) {
                 self.report(button, false, false, event.modifiers, column, row);
@@ -596,10 +681,14 @@ impl TerminalView {
         let line_height = px((f32::from(font_size) * 1.3).ceil());
         let origin = bounds.origin + point(px(PADDING), px(PADDING));
         let cell = size(cell_width, line_height);
-        self.geometry = Some(Geometry { origin, cell });
+        self.geometry = Some(Geometry {
+            bounds,
+            origin,
+            cell,
+        });
 
         let usable = |length: Pixels| (f32::from(length) - 2.0 * PADDING).max(0.0);
-        let cols = (usable(bounds.size.width) / f32::from(cell_width)) as u16;
+        let cols = (usable(bounds.size.width - px(SCROLLBAR)) / f32::from(cell_width)) as u16;
         let rows = (usable(bounds.size.height) / f32::from(line_height)) as u16;
         let wanted = (cols.clamp(2, 1000), rows.clamp(1, 500));
         if self.requested != Some(wanted) {
@@ -790,7 +879,18 @@ impl TerminalView {
             }
         }
 
+        let scrollbar = self.thumb().map(|(top, height)| {
+            let active = self.grabbed.is_some() || self.over_scrollbar;
+            let thumb = Bounds::new(
+                point(bounds.right() - px(SCROLLBAR - 2.0), bounds.top() + px(top)),
+                size(px(SCROLLBAR - 4.0), px(height)),
+            );
+            let opacity = if active { 0.8 } else { 0.4 };
+            (thumb, theme::color(theme::MUTED).opacity(opacity))
+        });
+
         Painted {
+            scrollbar,
             backgrounds: backgrounds
                 .into_iter()
                 .map(|(row, start, end, color)| {
@@ -854,6 +954,9 @@ fn paint(painted: Painted, window: &mut Window, cx: &mut App) {
     if let Some((origin, line)) = &painted.cursor_text {
         draw(*origin, line, window, cx);
     }
+    if let Some((bounds, color)) = painted.scrollbar {
+        window.paint_quad(fill(bounds, color).corner_radii(bounds.size.width / 2.));
+    }
 }
 
 impl Render for TerminalView {
@@ -914,6 +1017,18 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            // An arrow rather than the text cursor over the scrollbar.
+            .when(self.thumb().is_some(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(px(SCROLLBAR))
+                        .cursor_default(),
+                )
+            })
     }
 }
 

@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, SharedString,
-    Window, anchored, deferred, div, prelude::*, px,
+    AnyElement, ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseButton, PathPromptOptions,
+    Pixels, Point, SharedString, Window, anchored, deferred, div, prelude::*, px,
 };
 use lmux_core::model::{GroupSettings, Id};
 use lmux_core::protocol::{Command, Spawn};
@@ -36,8 +36,16 @@ pub struct Menu {
 struct Field {
     label: Option<SharedString>,
     text: String,
-    /// The whole text is replaced by the first thing typed.
+    /// All of the text is selected, so the first thing typed replaces it.
     selected: bool,
+}
+
+impl Field {
+    /// Puts a directory in the field in place of whatever was there.
+    fn fill(&mut self, text: String) {
+        self.text = text;
+        self.selected = false;
+    }
 }
 
 /// A modal dialog: a confirmation when it has no fields.
@@ -48,7 +56,8 @@ pub struct Prompt {
     active: usize,
     /// Present when the dialog offers colours; the inner value is the choice.
     color: Option<Option<String>>,
-    /// Offer to fill this field with the focused terminal's directory.
+    /// This field holds a directory: offer a picker and the focused
+    /// terminal's directory.
     directory_field: Option<usize>,
     error: Option<SharedString>,
     focus: FocusHandle,
@@ -480,11 +489,39 @@ impl LmuxApp {
         let Some(field) = prompt.fields.get_mut(prompt.active) else {
             return;
         };
+        // Ctrl, or also Cmd on macOS.
+        let control = key.modifiers.control || key.modifiers.secondary(cx);
+        match key.key.as_str() {
+            "a" if control => {
+                field.selected = !field.text.is_empty();
+                cx.notify();
+                return;
+            }
+            // Copying leaves the selection in place.
+            "c" if control => {
+                if field.selected {
+                    cx.write_to_clipboard(ClipboardItem::new_string(field.text.clone()));
+                }
+                return;
+            }
+            // The cursor is always at the end; these just drop the selection.
+            "left" | "right" | "home" | "end" => {
+                field.selected = false;
+                cx.notify();
+                return;
+            }
+            // A modifier on its own must not drop the selection.
+            "shift" | "control" | "alt" | "platform" | "function" => return,
+            _ => {}
+        }
         let replace = std::mem::take(&mut field.selected);
         let text = &mut field.text;
-        let control = key.modifiers.control;
         let typed = match key.key.as_str() {
-            "backspace" if replace || control => {
+            "backspace" | "delete" if replace => {
+                text.clear();
+                None
+            }
+            "backspace" if control => {
                 text.clear();
                 None
             }
@@ -494,6 +531,13 @@ impl LmuxApp {
             }
             "u" if control => {
                 text.clear();
+                None
+            }
+            "x" if control => {
+                if replace {
+                    let cut = std::mem::take(text);
+                    cx.write_to_clipboard(ClipboardItem::new_string(cut));
+                }
                 None
             }
             "v" if control => cx.read_from_clipboard().and_then(|item| item.text()),
@@ -521,6 +565,8 @@ impl LmuxApp {
         let cursor = if active { "\u{258f}" } else { "" };
         let input = div()
             .id(("prompt-field", index))
+            .flex_1()
+            .min_w_0()
             .min_h(px(30.))
             .px_2()
             .py_1()
@@ -540,7 +586,13 @@ impl LmuxApp {
                     cx.notify();
                 }
             }));
-        let fill = (prompt.directory_field == Some(index)).then(|| {
+        let directory = prompt.directory_field == Some(index);
+        let browse = directory.then(|| {
+            button("browse-directory", "Browse\u{2026}")
+                .flex_none()
+                .on_click(cx.listener(move |this, _, _, cx| this.browse_directory(index, cx)))
+        });
+        let fill = directory.then(|| {
             div().flex().child(
                 button("use-directory", "Use the current terminal's directory")
                     .text_size(px(11.))
@@ -553,8 +605,7 @@ impl LmuxApp {
                         if let (Some(cwd), Some(prompt)) = (cwd, &mut this.prompt)
                             && let Some(field) = prompt.fields.get_mut(index)
                         {
-                            field.text = cwd;
-                            field.selected = false;
+                            field.fill(cwd);
                             prompt.active = index;
                             prompt.error = None;
                             cx.notify();
@@ -572,9 +623,63 @@ impl LmuxApp {
                     .clone()
                     .map(|label| div().text_color(color(theme::MUTED)).child(label)),
             )
-            .child(input)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(input)
+                    .children(browse),
+            )
             .children(fill)
             .into_any_element()
+    }
+
+    /// Fills a field of the open dialog from the system's folder picker.
+    fn browse_directory(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(prompt) = &self.prompt else {
+            return;
+        };
+        // Identifies this dialog, which may be gone by the time one is picked.
+        let dialog = prompt.focus.clone();
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match picked.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => Ok(path),
+                    None => return,
+                },
+                // Cancelled.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => Err(error),
+            };
+            this.update(cx, |this, cx| {
+                let Some(prompt) = this.prompt.as_mut().filter(|p| p.focus == dialog) else {
+                    return;
+                };
+                match result {
+                    Ok(path) => {
+                        if let Some(field) = prompt.fields.get_mut(index) {
+                            field.fill(path.display().to_string());
+                            prompt.active = index;
+                            prompt.error = None;
+                        }
+                    }
+                    Err(error) => {
+                        prompt.error =
+                            Some(format!("Cannot open the folder picker: {error}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn render_swatches(&self, chosen: &Option<String>, cx: &mut Context<Self>) -> AnyElement {

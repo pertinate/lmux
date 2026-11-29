@@ -1,4 +1,4 @@
-//! Pure helpers for pasting, mouse reporting and link detection.
+//! Pure helpers for pasting, mouse reporting, link detection and scrollbars.
 
 /// Prepares clipboard text for the terminal.
 pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
@@ -47,6 +47,33 @@ pub fn mouse_bytes(report: MouseReport, sgr: bool) -> Option<Vec<u8>> {
     let x = u8::try_from(x + 32).ok()?;
     let y = u8::try_from(y + 32).ok()?;
     Some(vec![0x1b, b'[', b'M', code + 32, x, y])
+}
+
+/// The shortest a scrollbar thumb gets, so it stays easy to grab.
+const MIN_THUMB: f32 = 24.0;
+
+/// The scrollbar thumb as (top, height) within a track `track` long, for a view
+/// of `rows` lines scrolled `offset` lines up into `history` lines. There is
+/// none without history.
+pub fn thumb(track: f32, rows: usize, history: usize, offset: usize) -> Option<(f32, f32)> {
+    if history == 0 || track <= 0.0 {
+        return None;
+    }
+    let shown = rows as f32 / (rows + history) as f32;
+    let height = (track * shown).max(MIN_THUMB).min(track);
+    let above = history.saturating_sub(offset) as f32 / history as f32;
+    Some(((track - height) * above, height))
+}
+
+/// The scroll offset that puts the thumb's top at `top`; the inverse of
+/// [`thumb`].
+pub fn offset_at(top: f32, track: f32, height: f32, history: usize) -> usize {
+    let travel = track - height;
+    if travel <= 0.0 {
+        return 0;
+    }
+    let above = (top / travel).clamp(0.0, 1.0);
+    history - (above * history as f32).round() as usize
 }
 
 /// The web address covering character `index` of `line`.
@@ -121,6 +148,27 @@ mod tests {
             ..click
         };
         assert!(mouse_bytes(far, false).is_none());
+    }
+
+    #[test]
+    fn places_the_scrollbar_thumb() {
+        assert_eq!(thumb(400.0, 40, 0, 0), None);
+        // At the live screen the thumb rests on the bottom.
+        assert_eq!(thumb(400.0, 40, 120, 0), Some((300.0, 100.0)));
+        assert_eq!(thumb(400.0, 40, 120, 120), Some((0.0, 100.0)));
+        assert_eq!(thumb(400.0, 40, 120, 60), Some((150.0, 100.0)));
+        // A long history keeps a grabbable thumb.
+        assert_eq!(thumb(400.0, 40, 100_000, 0), Some((376.0, MIN_THUMB)));
+    }
+
+    #[test]
+    fn dragging_the_thumb_scrolls() {
+        assert_eq!(offset_at(300.0, 400.0, 100.0, 120), 0);
+        assert_eq!(offset_at(150.0, 400.0, 100.0, 120), 60);
+        assert_eq!(offset_at(-50.0, 400.0, 100.0, 120), 120);
+        assert_eq!(offset_at(900.0, 400.0, 100.0, 120), 0);
+        // A track filled by its thumb cannot move.
+        assert_eq!(offset_at(5.0, 20.0, 20.0, 120), 0);
     }
 
     #[test]

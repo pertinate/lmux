@@ -116,7 +116,8 @@ lmux move-terminal -s 5 --detach                    # its own sidebar entry
 
 ## Group settings
 
-Right-click a group and choose **Settings…**, or use the CLI:
+Right-click a group and choose **Settings…** (**Browse…** picks the working
+directory), or use the CLI:
 
 ```sh
 lmux new-group api --cwd ~/code/api --color '#8fcf7a'
@@ -129,6 +130,9 @@ New workspaces, tabs and splits in the group start in its working directory and
 run its startup command. `--cwd` and `--command` on an individual terminal take
 precedence. Terminals that are already open are not changed, and the startup
 command is not re-run when sessions are restored.
+
+Each terminal has a scrollbar once it has output to scroll back through. Drag
+its thumb, or press elsewhere on the bar to jump there.
 
 ## Keys
 
