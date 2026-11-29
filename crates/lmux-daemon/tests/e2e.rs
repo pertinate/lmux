@@ -103,7 +103,9 @@ impl Daemon {
         wait(line, || {
             self.screen(surface)
                 .lines()
-                .any(|l| l == line)
+                // Shells without line editing (dash) print the prompt for
+                // typed-ahead input on the same line as its output.
+                .any(|l| l.trim_start_matches("$ ") == line)
                 .then_some(())
         });
     }
