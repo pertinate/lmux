@@ -519,7 +519,7 @@ impl Daemon {
                 json!({
                     "pong": true,
                     "pid": std::process::id(),
-                    "version": env!("CARGO_PKG_VERSION"),
+                    "version": lmux_core::VERSION,
                     "protocol": lmux_core::protocol::VERSION,
                 })
             }

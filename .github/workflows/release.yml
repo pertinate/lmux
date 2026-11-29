@@ -1,21 +1,48 @@
 name: Release
 
-# A version tag builds every platform and drafts a release. Running it by hand
-# only builds, leaving the packages attached to the run.
+# Every merge into main is checked, built for each platform and published as a
+# release, which running apps offer as an update. Run by hand on another branch,
+# it only builds, leaving the packages attached to the run.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# One release at a time, so the newest is published last.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  # Major and minor come from Cargo.toml; the patch number counts builds.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: version
+        run: |
+          base=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*"/\1/p' Cargo.toml | head -n 1)
+          test -n "$base"
+          echo "version=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: [test, version]
     name: build (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -30,6 +57,9 @@ jobs:
             os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      # Compiled into the programs and used in the package names.
+      LMUX_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - if: runner.os == 'Windows'
         run: git config --system core.longpaths true
@@ -67,7 +97,7 @@ jobs:
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $version = $env:LMUX_VERSION
           New-Item -ItemType Directory -Force out, stage | Out-Null
           Copy-Item target/release/lmux.exe, target/release/lmuxd.exe, target/release/lmux-app.exe, README.md stage
           Compress-Archive -Path stage/* -DestinationPath "out/lmux-$version-windows-x86_64.zip"
@@ -79,8 +109,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: build
+    if: github.ref == 'refs/heads/main'
+    needs: [version, build]
     runs-on: ubuntu-latest
     # Only this job, which runs no project code, may write to the repository.
     permissions:
@@ -91,12 +121,18 @@ jobs:
           path: out
           merge-multiple: true
 
-      - name: Draft the release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          # Not `v…`: creating those is reserved to administrators.
+          TAG: release-${{ needs.version.outputs.version }}
+          NOTES: >-
+            Linux is the primary platform. The macOS (Apple silicon) and Windows
+            builds are experimental. The macOS app is not notarised, so allow it
+            under Privacy & Security.
         run: |
           cd out
           sha256sum -- * > SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --generate-notes --title "lmux $TAG" -- *
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --latest --notes "$NOTES" --generate-notes --title "lmux $VERSION" -- *

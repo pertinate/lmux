@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 #[derive(Parser)]
 #[command(
     name = "lmux",
-    version,
+    version = lmux_core::VERSION,
     about = "A terminal multiplexer. Run without a command to open the app.",
     after_help = "Inside an lmux terminal, commands act on that terminal and its workspace \
                   unless told otherwise. Elsewhere they act on whatever is focused."

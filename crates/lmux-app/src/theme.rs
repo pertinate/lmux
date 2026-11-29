@@ -31,6 +31,7 @@ pub struct Settings {
     pub font_size: f32,
     pub default_font_size: f32,
     pub scrollback_lines: usize,
+    pub check_for_updates: bool,
 }
 
 impl Global for Settings {}
@@ -48,6 +49,7 @@ impl Settings {
             font_size,
             default_font_size: font_size,
             scrollback_lines: config.scrollback_lines,
+            check_for_updates: config.check_for_updates,
         }
     }
 }
