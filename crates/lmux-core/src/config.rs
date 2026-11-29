@@ -15,6 +15,8 @@ pub struct Config {
     pub shell: String,
     /// Send desktop notifications (via `notify-send`) for unseen notifications.
     pub desktop_notifications: bool,
+    /// Let release builds ask GitHub whether there is a newer one.
+    pub check_for_updates: bool,
 }
 
 impl Default for Config {
@@ -26,6 +28,7 @@ impl Default for Config {
             history_megabytes: 4,
             shell: String::new(),
             desktop_notifications: true,
+            check_for_updates: true,
         }
     }
 }

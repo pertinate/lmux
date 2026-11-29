@@ -64,6 +64,18 @@ An AppImage only runs on systems whose glibc is at least as new as the build
 machine's. To share it, build on the oldest distribution you want to support
 (for example in an Ubuntu 24.04 container or CI runner).
 
+## Updates
+
+Release builds check GitHub at startup and every six hours; click the version at
+the bottom of the sidebar to check now. **Update and restart** downloads the new
+package, verifies its checksum and replaces the AppImage, macOS app or Windows
+programs. Your terminals keep running. If the daemon protocol changed, the app
+then offers to restart the daemon, which does end running programs.
+
+Copies built from source are only told about new releases. Downloads are not
+signed: anyone who can publish a release in this repository can ship an update.
+Set `check_for_updates = false` in the config to stop automatic checks.
+
 ## Concepts
 
 ```
@@ -217,6 +229,7 @@ scrollback_lines = 10000
 history_megabytes = 4         # raw output saved per terminal
 shell = "/usr/bin/zsh"        # default: $SHELL
 desktop_notifications = true  # uses notify-send
+check_for_updates = true      # release builds ask GitHub for new versions
 ```
 
 Restart the daemon to apply shell and history settings.
@@ -261,18 +274,14 @@ GPUI is pinned to a Zed commit in `Cargo.toml`.
 
 ## Releasing
 
-CI checks every pull request on Linux, macOS and Windows. To release, set
-`version` in `Cargo.toml`, commit, then push a tag:
+CI checks every pull request on Linux, macOS and Windows. **Every merge into
+`main` publishes a release** (documentation-only changes excepted) with an
+AppImage, a macOS app (Apple silicon), a Windows zip and checksums. Versions are
+`<major>.<minor>.<build number>`, with the first two taken from `Cargo.toml`,
+and tagged `release-<version>`. Nothing needs to be run by hand.
 
-```sh
-git tag v0.1.0 && git push origin v0.1.0
-```
-
-The release workflow builds an AppImage, a macOS app (Apple silicon) and a
-Windows zip, and drafts a release with checksums for you to review and publish.
-It can also be run by hand from the Actions tab to test packaging.
-
-`sh .github/setup-repo.sh` applies the branch, tag and Actions protections.
+If a change alters the daemon protocol, raise `VERSION` in
+`crates/lmux-core/src/protocol.rs`, so updated apps ask to restart older daemons.
 
 ## Not (yet) ported from cmux
 

@@ -180,6 +180,7 @@ impl LmuxApp {
                     .children(rows),
             )
             .children(log)
+            .child(self.render_version(cx))
             .into_any_element()
     }
 

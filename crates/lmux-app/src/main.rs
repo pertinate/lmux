@@ -11,6 +11,8 @@ mod panes;
 mod sidebar;
 mod terminal_view;
 mod theme;
+mod update;
+mod updates_ui;
 
 use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px,
@@ -20,6 +22,7 @@ use lmux_core::config::Config;
 
 fn main() -> anyhow::Result<()> {
     let config = Config::load();
+    update::clean_up();
     // Fail with a readable message before opening a window.
     let connection = backend::connect()?;
     gpui_platform::application().run(move |cx: &mut App| {

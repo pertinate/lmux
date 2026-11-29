@@ -22,7 +22,7 @@ tool=$(readlink -f "$tool")
 
 cargo build --release --locked
 
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+version=${LMUX_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}
 out=$PWD/target/appimage
 appdir=$out/AppDir
 rm -rf "$appdir"

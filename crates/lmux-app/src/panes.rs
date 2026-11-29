@@ -94,6 +94,7 @@ impl LmuxApp {
             .flex_col()
             .children(banner)
             .children(outdated)
+            .children(self.render_update_banner(cx))
             .children(error)
             .child(self.drop_area(body, cx))
             .into_any_element()

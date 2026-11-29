@@ -17,6 +17,7 @@ use crate::drag::{DraggedTab, DraggedWorkspace, Drop, Zones};
 use crate::overlay::{Menu, Prompt};
 use crate::terminal_view::{self, Activated, TerminalView};
 use crate::theme::{self, Settings};
+use crate::updates_ui::UpdateStatus;
 
 actions!(
     lmux,
@@ -158,6 +159,7 @@ pub struct LmuxApp {
     pub outdated: bool,
     /// Reconnect, starting a new daemon, once this one has gone.
     pub restarting: bool,
+    pub update: UpdateStatus,
     /// A workspace to move into the named group once it exists.
     pub pending_group: Option<(String, Id)>,
     receiver: Option<Task<()>>,
@@ -195,11 +197,13 @@ impl LmuxApp {
             error: None,
             outdated: false,
             restarting: false,
+            update: Default::default(),
             pending_group: None,
             receiver: None,
             _activation: activation,
         };
         app.attach(connection, window, cx);
+        app.watch_for_updates(cx);
         window.focus(&app.focus, cx);
         app
     }
