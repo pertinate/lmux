@@ -180,7 +180,7 @@ impl LmuxApp {
                     .children(rows),
             )
             .children(log)
-            .child(self.render_version(cx))
+            .child(self.render_footer(cx))
             .into_any_element()
     }
 

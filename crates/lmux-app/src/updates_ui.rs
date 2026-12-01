@@ -1,4 +1,5 @@
-//! The update banner and the version line under the sidebar.
+//! Checking for updates, the banner offering one, and the line under the
+//! sidebar.
 
 use std::time::Duration;
 
@@ -6,6 +7,7 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 use crate::app::LmuxApp;
 use crate::panes::button;
+use crate::settings_ui::Section;
 use crate::theme::{self, Settings, color};
 use crate::update::{self, Release};
 
@@ -24,17 +26,19 @@ pub enum UpdateStatus {
 }
 
 impl LmuxApp {
-    /// Looks for updates now and then, in release builds that allow it.
+    /// Looks for updates now and then, in release builds, while allowed to.
     pub fn watch_for_updates(&mut self, cx: &mut Context<Self>) {
-        if !lmux_core::IS_RELEASE || !cx.global::<Settings>().check_for_updates {
+        if !lmux_core::IS_RELEASE {
             return;
         }
         cx.spawn(async move |this, cx| {
             loop {
-                if this
-                    .update(cx, |this, cx| this.check_for_updates(false, cx))
-                    .is_err()
-                {
+                let checked = this.update(cx, |this, cx| {
+                    if cx.global::<Settings>().check_for_updates {
+                        this.check_for_updates(false, cx);
+                    }
+                });
+                if checked.is_err() {
                     return;
                 }
                 cx.background_executor().timer(INTERVAL).await;
@@ -82,7 +86,7 @@ impl LmuxApp {
         .detach();
     }
 
-    fn install_update(&mut self, release: Release, cx: &mut Context<Self>) {
+    pub fn install_update(&mut self, release: Release, cx: &mut Context<Self>) {
         let (Some(package), Some(installation)) = (release.package.clone(), update::installation())
         else {
             // Installed some other way: leave it to the user.
@@ -168,34 +172,49 @@ impl LmuxApp {
         Some(banner.into_any_element())
     }
 
-    pub fn render_version(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let note = match &self.update {
-            UpdateStatus::Checking => "checking\u{2026}",
-            UpdateStatus::UpToDate => "up to date",
-            UpdateStatus::Available(_) => "update available",
-            UpdateStatus::Installing(_) => "updating\u{2026}",
-            UpdateStatus::Quiet | UpdateStatus::Failed(_) => "check for updates",
+            UpdateStatus::Available(_) => Some("update"),
+            UpdateStatus::Installing(_) => Some("updating\u{2026}"),
+            _ => None,
         };
         let development = if lmux_core::IS_RELEASE { "" } else { " (dev)" };
         div()
-            .id("version")
             .flex()
             .flex_none()
+            .items_center()
             .justify_between()
+            .gap_2()
             .px_2()
             .py_1()
             .border_t_1()
             .border_color(color(theme::BORDER))
             .text_size(px(11.))
             .text_color(color(theme::MUTED))
-            .cursor_pointer()
-            .hover(|s| s.bg(color(theme::HOVER)).text_color(color(theme::TEXT)))
-            .child(SharedString::from(format!(
-                "lmux {}{development}",
-                lmux_core::VERSION
-            )))
-            .child(note)
-            .on_click(cx.listener(|this, _, _, cx| this.check_for_updates(true, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(format!(
+                        "lmux {}{development}",
+                        lmux_core::VERSION
+                    ))),
+            )
+            .children(note.map(|note| {
+                button("update-note", note)
+                    .text_color(color(theme::ACCENT))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(Section::Updates, window, cx)
+                    }))
+            }))
+            .child(
+                button("settings", "Settings")
+                    .text_size(px(12.))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(Section::Appearance, window, cx)
+                    })),
+            )
             .into_any_element()
     }
 }

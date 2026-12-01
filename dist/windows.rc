@@ -1,0 +1,3 @@
+// The icon Windows shows for lmux-app.exe and its window, which GPUI loads as
+// resource 1. Made from lmux.svg, as is lmux.icns.
+1 ICON "lmux.ico"

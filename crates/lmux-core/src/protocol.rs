@@ -12,7 +12,7 @@ use crate::model::{Direction, GroupSettings, Id, MoveSource, MoveTarget, State};
 
 /// Raised whenever commands or their meaning change. The daemon outlives
 /// upgrades, so clients check they are talking to a matching one.
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
@@ -176,11 +176,16 @@ pub enum Command {
         title: String,
         subtitle: Option<String>,
         body: String,
+        /// Raise a system notification even if the terminal is in view.
+        #[serde(default)]
+        system: bool,
     },
     MarkRead {
         surface: Id,
     },
     ClearNotifications,
+    /// Rereads the config file. Applies to terminals started from now on.
+    ReloadConfig,
     /// Lets the daemon suppress notifications for the terminal being watched.
     WindowFocus {
         focused: bool,

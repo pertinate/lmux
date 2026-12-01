@@ -33,11 +33,11 @@ pub struct Menu {
     items: Vec<(SharedString, Choose)>,
 }
 
-struct Field {
-    label: Option<SharedString>,
-    text: String,
+pub struct Field {
+    pub label: Option<SharedString>,
+    pub text: String,
     /// All of the text is selected, so the first thing typed replaces it.
-    selected: bool,
+    pub selected: bool,
 }
 
 impl Field {
@@ -45,6 +45,70 @@ impl Field {
     fn fill(&mut self, text: String) {
         self.text = text;
         self.selected = false;
+    }
+
+    /// Applies a key press: typing, deleting and the clipboard.
+    pub fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<LmuxApp>) {
+        let key = &event.keystroke;
+        // Ctrl, or also Cmd on macOS.
+        let control = key.modifiers.control || key.modifiers.secondary(cx);
+        match key.key.as_str() {
+            "a" if control => {
+                self.selected = !self.text.is_empty();
+                return;
+            }
+            // Copying leaves the selection in place.
+            "c" if control => {
+                if self.selected {
+                    cx.write_to_clipboard(ClipboardItem::new_string(self.text.clone()));
+                }
+                return;
+            }
+            // The cursor is always at the end; these just drop the selection.
+            "left" | "right" | "home" | "end" => {
+                self.selected = false;
+                return;
+            }
+            // A modifier on its own must not drop the selection.
+            "shift" | "control" | "alt" | "platform" | "function" => return,
+            _ => {}
+        }
+        let replace = std::mem::take(&mut self.selected);
+        let text = &mut self.text;
+        let typed = match key.key.as_str() {
+            "backspace" | "delete" if replace => {
+                text.clear();
+                None
+            }
+            "backspace" if control => {
+                text.clear();
+                None
+            }
+            "backspace" => {
+                text.pop();
+                None
+            }
+            "u" if control => {
+                text.clear();
+                None
+            }
+            "x" if control => {
+                if replace {
+                    let cut = std::mem::take(text);
+                    cx.write_to_clipboard(ClipboardItem::new_string(cut));
+                }
+                None
+            }
+            "v" if control => cx.read_from_clipboard().and_then(|item| item.text()),
+            _ if control || key.modifiers.alt => None,
+            _ => key.key_char.clone(),
+        };
+        if let Some(typed) = typed {
+            if replace {
+                text.clear();
+            }
+            text.extend(typed.chars().filter(|c| !c.is_control()));
+        }
     }
 }
 
@@ -489,67 +553,7 @@ impl LmuxApp {
         let Some(field) = prompt.fields.get_mut(prompt.active) else {
             return;
         };
-        // Ctrl, or also Cmd on macOS.
-        let control = key.modifiers.control || key.modifiers.secondary(cx);
-        match key.key.as_str() {
-            "a" if control => {
-                field.selected = !field.text.is_empty();
-                cx.notify();
-                return;
-            }
-            // Copying leaves the selection in place.
-            "c" if control => {
-                if field.selected {
-                    cx.write_to_clipboard(ClipboardItem::new_string(field.text.clone()));
-                }
-                return;
-            }
-            // The cursor is always at the end; these just drop the selection.
-            "left" | "right" | "home" | "end" => {
-                field.selected = false;
-                cx.notify();
-                return;
-            }
-            // A modifier on its own must not drop the selection.
-            "shift" | "control" | "alt" | "platform" | "function" => return,
-            _ => {}
-        }
-        let replace = std::mem::take(&mut field.selected);
-        let text = &mut field.text;
-        let typed = match key.key.as_str() {
-            "backspace" | "delete" if replace => {
-                text.clear();
-                None
-            }
-            "backspace" if control => {
-                text.clear();
-                None
-            }
-            "backspace" => {
-                text.pop();
-                None
-            }
-            "u" if control => {
-                text.clear();
-                None
-            }
-            "x" if control => {
-                if replace {
-                    let cut = std::mem::take(text);
-                    cx.write_to_clipboard(ClipboardItem::new_string(cut));
-                }
-                None
-            }
-            "v" if control => cx.read_from_clipboard().and_then(|item| item.text()),
-            _ if control || key.modifiers.alt => None,
-            _ => key.key_char.clone(),
-        };
-        if let Some(typed) = typed {
-            if replace {
-                text.clear();
-            }
-            text.extend(typed.chars().filter(|c| !c.is_control()));
-        }
+        field.key(event, cx);
         prompt.error = None;
         cx.notify();
     }

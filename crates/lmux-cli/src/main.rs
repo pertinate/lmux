@@ -323,6 +323,9 @@ enum Cmd {
         subtitle: Option<String>,
         #[arg(short, long, default_value = "")]
         body: String,
+        /// Show a system notification even if you are viewing the terminal
+        #[arg(long)]
+        system: bool,
         #[command(flatten)]
         surface: SurfaceArg,
     },
@@ -826,12 +829,14 @@ fn run(cli: Cli) -> Result<()> {
             title,
             subtitle,
             body,
+            system,
             surface,
         } => client.call(Command::Notify {
             surface: surface.get(),
             title,
             subtitle,
             body,
+            system,
         })?,
         Cmd::ListNotifications => {
             let state = client.state()?;

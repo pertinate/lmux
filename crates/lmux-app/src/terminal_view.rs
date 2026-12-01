@@ -15,11 +15,11 @@ use alacritty_terminal::term::{Config as TermConfig, TermMode, viewport_to_point
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 use gpui::{
     App, BorderStyle, Bounds, ClipboardItem, Context, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontFeatures, FontStyle,
-    FontWeight, Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine, StrikethroughStyle, Task,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions, canvas, div, fill, font,
-    outline, point, prelude::*, px, size,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontFeatures,
+    FontStyle, FontWeight, Hsla, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, ShapedLine,
+    StrikethroughStyle, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions,
+    canvas, div, fill, font, outline, point, prelude::*, px, size,
 };
 use lmux_core::keys::{self, Mods};
 use lmux_core::model::Id;
@@ -656,7 +656,12 @@ impl TerminalView {
     }
 
     fn font(cx: &App) -> Font {
-        let mut font = font(cx.global::<Settings>().font_family.clone());
+        let settings = cx.global::<Settings>();
+        let mut font = font(settings.font_family.clone());
+        font.fallbacks = settings
+            .icon_font
+            .clone()
+            .map(|name| FontFallbacks::from_fonts(vec![name]));
         // Ligatures would break the cell grid.
         font.features = FontFeatures::disable_ligatures();
         font

@@ -15,8 +15,10 @@ use lmux_core::protocol::{Command, Message, Spawn, decode_bytes};
 use crate::backend::{self, Backend, Connection};
 use crate::drag::{DraggedTab, DraggedWorkspace, Drop, Zones};
 use crate::overlay::{Menu, Prompt};
+use crate::settings_ui::{Section, SettingsDialog};
 use crate::terminal_view::{self, Activated, TerminalView};
 use crate::theme::{self, Settings};
+use crate::toasts::Toasts;
 use crate::updates_ui::UpdateStatus;
 
 actions!(
@@ -46,6 +48,7 @@ actions!(
         ZoomIn,
         ZoomOut,
         ZoomReset,
+        OpenSettings,
     ]
 );
 
@@ -84,6 +87,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-+", ZoomIn, APP),
         KeyBinding::new("ctrl--", ZoomOut, APP),
         KeyBinding::new("ctrl-0", ZoomReset, APP),
+        KeyBinding::new("ctrl-,", OpenSettings, APP),
         KeyBinding::new("ctrl-shift-c", Copy, TERM),
         KeyBinding::new("ctrl-shift-v", Paste, TERM),
         KeyBinding::new("shift-insert", Paste, TERM),
@@ -104,6 +108,7 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("cmd-=", ZoomIn, APP),
             KeyBinding::new("cmd--", ZoomOut, APP),
             KeyBinding::new("cmd-0", ZoomReset, APP),
+            KeyBinding::new("cmd-,", OpenSettings, APP),
         ]);
     }
     let numbered = [
@@ -160,6 +165,8 @@ pub struct LmuxApp {
     /// Reconnect, starting a new daemon, once this one has gone.
     pub restarting: bool,
     pub update: UpdateStatus,
+    pub toasts: Toasts,
+    pub settings: Option<SettingsDialog>,
     /// A workspace to move into the named group once it exists.
     pub pending_group: Option<(String, Id)>,
     receiver: Option<Task<()>>,
@@ -178,6 +185,7 @@ impl LmuxApp {
             this.send(Command::WindowFocus {
                 focused: window.is_window_active(),
             });
+            this.time_toasts(window, cx);
             cx.notify();
         });
         let mut app = Self {
@@ -198,6 +206,8 @@ impl LmuxApp {
             outdated: false,
             restarting: false,
             update: Default::default(),
+            toasts: Default::default(),
+            settings: None,
             pending_group: None,
             receiver: None,
             _activation: activation,
@@ -287,6 +297,7 @@ impl LmuxApp {
                     self.new_workspace(None);
                 }
                 self.move_into_pending_group();
+                self.announce(first, window, cx);
                 self.sync(window, cx);
             }
             Message::Reset { surface } => {
@@ -375,17 +386,22 @@ impl LmuxApp {
             }
         }
         self.restore_focus(window, cx);
-        let title = match self.state.active() {
+        let mut title = match self.state.active() {
             Some(ws) => format!("{} \u{2014} lmux", self.state.workspace_label(ws)),
             None => "lmux".into(),
         };
+        // Visible in the task bar while the window is in the background.
+        let unread = self.state.notifications.iter().filter(|n| n.unread).count();
+        if unread > 0 {
+            title = format!("({unread}) {title}");
+        }
         window.set_window_title(&title);
         cx.notify();
     }
 
     /// Gives the keyboard to the focused terminal unless a dialog has it.
     pub fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.prompt.is_some() {
+        if self.prompt.is_some() || self.settings.is_some() {
             return;
         }
         let target = self
@@ -565,6 +581,11 @@ impl LmuxApp {
         let root = on!(root, ZoomIn, |this, window, cx| this.zoom(Some(1.0), cx));
         let root = on!(root, ZoomOut, |this, window, cx| this.zoom(Some(-1.0), cx));
         let root = on!(root, ZoomReset, |this, window, cx| this.zoom(None, cx));
+        let root = on!(root, OpenSettings, |this, window, cx| this.open_settings(
+            Section::Appearance,
+            window,
+            cx
+        ));
         root.on_action(cx.listener(|this, action: &SelectWorkspace, window, cx| {
             if let Some(&id) = this.state.sidebar_order().get(action.0) {
                 this.select_workspace(id, window, cx);
@@ -613,7 +634,14 @@ impl Render for LmuxApp {
             .when(self.notifications_open, |root| {
                 root.child(self.render_notifications(cx))
             })
+            .children(
+                // The notification panel already shows them.
+                (!self.notifications_open)
+                    .then(|| self.render_toasts(cx))
+                    .flatten(),
+            )
             .children(self.render_menu(cx))
+            .children(self.render_settings(cx))
             .children(self.render_prompt(cx))
     }
 }
