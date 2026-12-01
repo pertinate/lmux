@@ -1,4 +1,9 @@
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::{Context, Result};
 use serde::Deserialize;
+pub use toml_edit::Value;
 
 /// `~/.config/lmux/config.toml`. Every field is optional.
 #[derive(Debug, Clone, Deserialize)]
@@ -15,6 +20,8 @@ pub struct Config {
     pub shell: String,
     /// Send desktop notifications (via `notify-send`) for unseen notifications.
     pub desktop_notifications: bool,
+    /// Seconds a pop-up stays inside the app; 0 keeps it until dismissed.
+    pub notification_seconds: u64,
     /// Let release builds ask GitHub whether there is a newer one.
     pub check_for_updates: bool,
 }
@@ -28,6 +35,7 @@ impl Default for Config {
             history_megabytes: 4,
             shell: String::new(),
             desktop_notifications: true,
+            notification_seconds: 8,
             check_for_updates: true,
         }
     }
@@ -45,5 +53,75 @@ impl Config {
             eprintln!("lmux: ignoring invalid {}: {err}", path.display());
             Self::default()
         })
+    }
+
+    /// Changes one setting in the user's config file, keeping the rest of it as
+    /// written. `None` returns the setting to its default.
+    pub fn store(key: &str, value: Option<Value>) -> Result<()> {
+        store_in(&crate::paths::config_file(), key, value)
+    }
+}
+
+fn store_in(path: &Path, key: &str, value: Option<Value>) -> Result<()> {
+    // Write through a link, as set up by dotfile managers.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
+    };
+    // A file that is being ignored as invalid is for its owner to fix.
+    toml::from_str::<Config>(&text).with_context(|| format!("{} is invalid", path.display()))?;
+    let mut document: toml_edit::DocumentMut = text.parse()?;
+    match value {
+        Some(mut value) => {
+            // Keep any comment trailing the old value.
+            if let Some(old) = document.get(key).and_then(|item| item.as_value()) {
+                *value.decor_mut() = old.decor().clone();
+            }
+            document[key] = toml_edit::Item::Value(value);
+        }
+        None => {
+            document.remove(key);
+        }
+    }
+    let new = document.to_string();
+    toml::from_str::<Config>(&new).with_context(|| format!("invalid value for {key}"))?;
+    let parent = path.parent().context("config file has no directory")?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = path.with_extension("toml.new");
+    std::fs::File::create(&temporary)
+        .and_then(|mut file| file.write_all(new.as_bytes()))
+        .and_then(|()| std::fs::rename(&temporary, &path))
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storing_keeps_the_rest_of_the_file() {
+        let root = std::env::temp_dir().join(format!("lmux-config-{}", std::process::id()));
+        let path = root.join("lmux/config.toml");
+        store_in(&path, "font_size", Some(15.0.into())).unwrap();
+        std::fs::write(
+            &path,
+            "# mine\nfont_size = 15.0 # big\nshell = \"/bin/sh\"\n",
+        )
+        .unwrap();
+        store_in(&path, "font_size", Some(16.0.into())).unwrap();
+        store_in(&path, "shell", None).unwrap();
+        store_in(&path, "desktop_notifications", Some(false.into())).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\nfont_size = 16.0 # big\ndesktop_notifications = false\n"
+        );
+
+        assert!(store_in(&path, "scrollback_lines", Some("many".into())).is_err());
+        std::fs::write(&path, "typo = 1\n").unwrap();
+        assert!(store_in(&path, "font_size", Some(12.0.into())).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "typo = 1\n");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

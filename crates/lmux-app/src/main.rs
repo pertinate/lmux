@@ -8,9 +8,11 @@ mod drag;
 mod input;
 mod overlay;
 mod panes;
+mod settings_ui;
 mod sidebar;
 mod terminal_view;
 mod theme;
+mod toasts;
 mod update;
 mod updates_ui;
 
@@ -26,7 +28,8 @@ fn main() -> anyhow::Result<()> {
     // Fail with a readable message before opening a window.
     let connection = backend::connect()?;
     gpui_platform::application().run(move |cx: &mut App| {
-        cx.set_global(theme::Settings::new(&config));
+        let fonts = cx.text_system().all_font_names();
+        cx.set_global(theme::Settings::new(&config, &fonts));
         app::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

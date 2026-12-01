@@ -28,6 +28,7 @@ sha2 = "0.10"
 signal-hook = "0.3"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 toml = "0.8"
+toml_edit = "0.22"
 uds_windows = "1.2"
 ureq = "3.5"
 

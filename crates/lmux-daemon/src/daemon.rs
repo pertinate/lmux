@@ -14,6 +14,7 @@ use lmux_core::protocol::{Command, Message, Spawn, decode_bytes, encode_bytes, l
 use serde_json::{Value, json};
 
 use crate::history::{Frame, History, replace_file};
+use crate::osc::Notice;
 use crate::server::{ClientHandle, ClientId};
 use crate::terminal::{Effects, Io, Launch, Terminal};
 
@@ -26,7 +27,6 @@ pub struct Daemon {
     inner: Mutex<Inner>,
     /// Signalled when `Inner::state_changed` is set.
     pub changed: Condvar,
-    pub config: Config,
     sessions: PathBuf,
     state_file: PathBuf,
 }
@@ -42,6 +42,8 @@ pub struct Inner {
     /// The state on disk is stale.
     pub unsaved: bool,
     pub shutting_down: bool,
+    /// Reread when a client changes it.
+    pub config: Config,
 }
 
 impl Inner {
@@ -126,9 +128,9 @@ impl Daemon {
                 state_changed: false,
                 unsaved: false,
                 shutting_down: false,
+                config,
             }),
             changed: Condvar::new(),
-            config,
             sessions,
             state_file,
         });
@@ -150,7 +152,7 @@ impl Daemon {
                 }
             }
         }
-        let cap = self.config.history_megabytes.saturating_mul(1 << 20);
+        let cap = inner.config.history_megabytes.saturating_mul(1 << 20);
         for (workspace, surface) in saved {
             let history = History::load(&self.history_path(surface.id), cap);
             let launch = Launch {
@@ -198,7 +200,7 @@ impl Daemon {
         history: Option<History>,
     ) -> Result<()> {
         let surface = launch.surface;
-        let (terminal, io) = Terminal::spawn(&self.config, launch, history)?;
+        let (terminal, io) = Terminal::spawn(&inner.config, launch, history)?;
         inner.terminals.insert(surface, terminal);
         let Io { reader, mut child } = io;
         let daemon = self.clone();
@@ -275,18 +277,18 @@ impl Daemon {
             }
         }
         for notice in effects.notices {
-            self.notify(inner, surface, notice.title, notice.subtitle, notice.body);
+            self.notify(inner, surface, notice, false);
         }
     }
 
-    fn notify(
-        &self,
-        inner: &mut Inner,
-        surface: Id,
-        title: String,
-        subtitle: Option<String>,
-        body: String,
-    ) {
+    /// Records a notification. The system is told of it if nobody is looking at
+    /// the terminal, or regardless when `system` is set.
+    fn notify(&self, inner: &mut Inner, surface: Id, notice: Notice, system: bool) {
+        let Notice {
+            title,
+            subtitle,
+            body,
+        } = notice;
         let Some(at) = inner.state.locate(surface) else {
             return;
         };
@@ -301,7 +303,7 @@ impl Daemon {
         };
         let (title, body) = (clip(title, 200), clip(body, 1000));
         let unread = !inner.watched(surface);
-        if unread && self.config.desktop_notifications {
+        if system || (unread && inner.config.desktop_notifications) {
             crate::platform::desktop_notification(&title, &body);
         }
         let id = inner.state.alloc_id();
@@ -842,13 +844,23 @@ impl Daemon {
                 title,
                 subtitle,
                 body,
+                system,
             } => {
                 let id = Self::surface_or_focused(inner, surface)?;
-                self.notify(inner, id, title, subtitle, body);
+                let notice = Notice {
+                    title,
+                    subtitle,
+                    body,
+                };
+                self.notify(inner, id, notice, system);
                 json!({ "surface": id })
             }
             Command::MarkRead { surface } => {
                 inner.state.mark_read(surface);
+                Value::Null
+            }
+            Command::ReloadConfig => {
+                inner.config = Config::load();
                 Value::Null
             }
             Command::ClearNotifications => {

@@ -28,16 +28,20 @@ pub fn parse_color(text: &str) -> Option<u32> {
 /// Display settings shared by every terminal.
 pub struct Settings {
     pub font_family: SharedString,
+    /// An installed Nerd Font, for the icons the chosen font lacks.
+    pub icon_font: Option<String>,
     pub font_size: f32,
     pub default_font_size: f32,
     pub scrollback_lines: usize,
     pub check_for_updates: bool,
+    /// The settings as saved, for editing.
+    pub config: Config,
 }
 
 impl Global for Settings {}
 
 impl Settings {
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Config, installed_fonts: &[String]) -> Self {
         let font_family = if config.font_family.is_empty() {
             system_monospace()
         } else {
@@ -46,12 +50,29 @@ impl Settings {
         let font_size = config.font_size.clamp(6.0, 72.0);
         Self {
             font_family: font_family.into(),
+            icon_font: icon_font(installed_fonts),
             font_size,
             default_font_size: font_size,
             scrollback_lines: config.scrollback_lines,
             check_for_updates: config.check_for_updates,
+            config: config.clone(),
         }
     }
+}
+
+/// The Nerd Font best suited to supply icons. Any of them has the full set; the
+/// symbols-only and single-width ones fit a cell best.
+fn icon_font(installed: &[String]) -> Option<String> {
+    installed
+        .iter()
+        .filter_map(|name| {
+            let mono = name.ends_with("Nerd Font Mono") || name.ends_with(" NFM");
+            let nerd = mono || name.contains("Nerd Font") || name.ends_with(" NF");
+            let rank = (!name.starts_with("Symbols Nerd Font"), !mono);
+            nerd.then_some((rank, name))
+        })
+        .min()
+        .map(|(_, name)| name.clone())
 }
 
 /// What fontconfig considers the monospace font.
@@ -73,5 +94,28 @@ fn system_monospace() -> String {
         "Menlo".into()
     } else {
         "Consolas".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_a_font_for_icons() {
+        let pick = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|&n| n.into()).collect();
+            icon_font(&names)
+        };
+        assert_eq!(pick(&["Menlo", "Monaco"]), None);
+        assert_eq!(
+            pick(&["Hack Nerd Font", "Menlo", "Hack Nerd Font Mono"]).unwrap(),
+            "Hack Nerd Font Mono"
+        );
+        assert_eq!(
+            pick(&["Hack Nerd Font Mono", "Symbols Nerd Font"]).unwrap(),
+            "Symbols Nerd Font"
+        );
+        assert_eq!(pick(&["CaskaydiaCove NF"]).unwrap(), "CaskaydiaCove NF");
     }
 }

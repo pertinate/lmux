@@ -66,15 +66,15 @@ machine's. To share it, build on the oldest distribution you want to support
 
 ## Updates
 
-Release builds check GitHub at startup and every six hours; click the version at
-the bottom of the sidebar to check now. **Update and restart** downloads the new
+Release builds check GitHub at startup and every six hours; use **Settings** →
+**Updates** to check now. **Update and restart** downloads the new
 package, verifies its checksum and replaces the AppImage, macOS app or Windows
 programs. Your terminals keep running. If the daemon protocol changed, the app
 then offers to restart the daemon, which does end running programs.
 
 Copies built from source are only told about new releases. Downloads are not
 signed: anyone who can publish a release in this repository can ship an update.
-Set `check_for_updates = false` in the config to stop automatic checks.
+Turn off **Check automatically** in the settings to stop automatic checks.
 
 ## Concepts
 
@@ -195,6 +195,18 @@ Inside an lmux terminal, commands default to that terminal and its workspace
 
 Programs can also notify with the OSC 9, 777 or 99 escape sequences.
 
+Every notification pops up inside lmux. The pop-up waits while the window is in
+the background, and the window title counts what is unread. Set how long pop-ups
+stay under **Settings** → **Notifications** (8 seconds by default). A system
+notification is raised too if you are not viewing that terminal (turn this off
+with `desktop_notifications`). To raise one regardless:
+
+```sh
+lmux notify --system --title Build --body 'finished'
+```
+
+System notifications use `notify-send` on Linux and are not available on Windows.
+
 ### Restoring programs
 
 Running programs cannot survive a daemon restart, but a terminal can be told what
@@ -224,19 +236,25 @@ In `~/.claude/settings.json`:
 
 ## Configuration
 
-`~/.config/lmux/config.toml`, all optional:
+**Settings**, at the bottom of the sidebar (Ctrl+,), covers everything below and
+applies changes at once; terminal settings affect terminals opened from then on.
+It saves to `~/.config/lmux/config.toml`, all optional:
 
 ```toml
-font_family = "JetBrainsMono Nerd Font"  # default: fontconfig's monospace
+font_family = "JetBrainsMono Nerd Font"  # default: the system's monospace
 font_size = 14.0
 scrollback_lines = 10000
 history_megabytes = 4         # raw output saved per terminal
 shell = "/usr/bin/zsh"        # default: $SHELL
 desktop_notifications = true  # uses notify-send
+notification_seconds = 8      # pop-ups inside lmux; 0 keeps them until dismissed
 check_for_updates = true      # release builds ask GitHub for new versions
 ```
 
-Restart the daemon to apply shell and history settings.
+Icons your font lacks, as used by many prompts, come from any installed Nerd
+Font.
+
+If you edit the file by hand, restart lmux and its daemon to apply it.
 
 ## Files and security
 
