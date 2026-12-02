@@ -563,7 +563,7 @@ fn run(cli: Cli) -> Result<()> {
     if !matches!(command, Cmd::Ping | Cmd::Shutdown) && client.mismatched()? {
         eprintln!(
             "lmux: warning: the running daemon is from a different build. Run \
-             `lmux shutdown` to replace it; this ends running programs but keeps scrollback."
+             `lmux shutdown` to replace it; this interrupts running programs, as Ctrl+C does, and keeps scrollback."
         );
     }
     // Commands that print something other than a new id.

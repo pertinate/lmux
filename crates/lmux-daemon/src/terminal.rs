@@ -322,6 +322,15 @@ impl Terminal {
         self.emulator.mode().contains(TermMode::APP_CURSOR)
     }
 
+    /// Whether something other than the shell is running in the foreground. Not
+    /// known on Windows.
+    pub fn busy(&self) -> bool {
+        match (self.foreground_pid(), self.pid) {
+            (Some(foreground), Some(shell)) => foreground != shell,
+            _ => false,
+        }
+    }
+
     /// The process in the foreground, or the shell itself.
     pub fn foreground_pid(&self) -> Option<u32> {
         #[cfg(unix)]

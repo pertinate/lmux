@@ -369,7 +369,41 @@ impl Daemon {
         }
     }
 
+    /// Presses Ctrl+C in each terminal that is running a program, as a person
+    /// closing it would, so programs can say goodbye (Claude Code prints how to
+    /// resume the session) before the output is saved. Waits a few seconds.
+    fn interrupt_programs(&self) {
+        const INTERRUPT: u8 = 0x03;
+        // Some programs, Claude Code among them, exit on the second in quick
+        // succession.
+        const GAP: Duration = Duration::from_millis(300);
+        const LIMIT: Duration = Duration::from_secs(5);
+        let busy = |sent: &mut dyn FnMut(&Terminal)| {
+            let inner = self.lock();
+            let mut any = false;
+            for terminal in inner.terminals.values().filter(|t| t.busy()) {
+                any = true;
+                sent(terminal);
+            }
+            any
+        };
+        let start = Instant::now();
+        for _ in 0..2 {
+            if !busy(&mut |t| t.write(vec![INTERRUPT])) {
+                return;
+            }
+            std::thread::sleep(GAP);
+        }
+        while start.elapsed() < LIMIT && busy(&mut |_| {}) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Let the last output arrive.
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// Stops the daemon, giving the programs in terminals a moment to finish.
     pub fn shutdown(&self) -> ! {
+        self.interrupt_programs();
         let mut inner = self.lock();
         inner.shutting_down = true;
         inner.unsaved = true;
