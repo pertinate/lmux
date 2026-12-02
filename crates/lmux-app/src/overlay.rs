@@ -348,8 +348,8 @@ impl LmuxApp {
     }
 
     pub fn confirm_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = "Restart the daemon? Programs running in your terminals will end. \
-                     Layout and scrollback are kept.";
+        let title = "Restart the daemon? Programs running in your terminals are interrupted, \
+                     as by Ctrl+C. Layout and scrollback are kept.";
         self.open_prompt(title, None, window, cx, |this, _| {
             this.restarting = true;
             this.send(Command::Shutdown);

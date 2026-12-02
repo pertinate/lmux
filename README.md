@@ -40,8 +40,9 @@ install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps dist/lmux.svg
 
 Keep the three binaries in the same directory. Then run `lmux`. The daemon
 starts by itself and keeps running after the window closes, so after upgrading,
-restart it: use the banner in the app, or `lmux shutdown`. This ends running
-programs; layout and scrollback are restored.
+restart it: use the banner in the app, or `lmux shutdown`. This interrupts
+running programs, as Ctrl+C does (see Updates); layout and scrollback are
+restored.
 
 ### AppImage
 
@@ -70,7 +71,10 @@ Release builds check GitHub at startup and every six hours; use **Settings** →
 **Updates** to check now. **Update and restart** downloads the new
 package, verifies its checksum and replaces the AppImage, macOS app or Windows
 programs. Your terminals keep running. If the daemon protocol changed, the app
-then offers to restart the daemon, which does end running programs.
+then offers to restart the daemon. That presses Ctrl+C in every terminal that is
+running a program, twice, and waits up to five seconds for it to finish. Claude
+Code, for one, exits and prints its resume command, which is saved with the
+scrollback. Programs that do not quit are ended.
 
 Copies built from source are only told about new releases. Downloads are not
 signed: anyone who can publish a release in this repository can ship an update.

@@ -223,6 +223,22 @@ fn history_and_layout_survive_a_restart() {
 }
 
 #[test]
+fn stopping_lets_programs_say_goodbye() {
+    let mut daemon = Daemon::new("goodbye");
+    let (_, surface) = daemon.workspace(None);
+    // Like Claude Code, it prints how to resume as it quits.
+    daemon.send(
+        surface,
+        "sh -c 'trap \"echo goodbye-$((6*7)); exit\" INT; echo ready; while :; do sleep 1; done'\n",
+    );
+    daemon.wait_line(surface, "ready");
+    daemon.terminate();
+    daemon.start();
+    let screen = daemon.screen(surface);
+    assert!(screen.contains("goodbye-42"), "{screen}");
+}
+
+#[test]
 fn survives_being_killed_outright() {
     let mut daemon = Daemon::new("kill");
     let (_, surface) = daemon.workspace(Some("echo durable-$((3*3))"));
