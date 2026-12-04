@@ -47,6 +47,27 @@ const PADDING: f32 = 4.0;
 /// that its appearing does not resize the terminal.
 const SCROLLBAR: f32 = 10.0;
 /// How long a new size must hold before the program is told.
+/// How far the pointer must move from where the middle button went down before
+/// that is a scroll rather than a paste.
+const PAN_DEAD_ZONE: f32 = 6.0;
+const PAN_TICK: Duration = Duration::from_millis(30);
+/// Lines per second for each line height the pointer is beyond the dead zone,
+/// and the most.
+const PAN_SPEED: f32 = 8.0;
+const PAN_MAX: f32 = 120.0;
+
+/// A middle button held down in the text: a click pastes, a drag scrolls.
+struct Pan {
+    origin: Point<Pixels>,
+    position: Point<Pixels>,
+    modifiers: Modifiers,
+    cell: (usize, usize),
+    /// The pointer has left the dead zone, so releasing does not paste.
+    moved: bool,
+    /// Unapplied lines.
+    pending: f32,
+}
+
 const RESIZE_DELAY: Duration = Duration::from_millis(60);
 
 #[derive(Clone)]
@@ -113,6 +134,9 @@ pub struct TerminalView {
     over_scrollbar: bool,
     /// Unconsumed scroll distance, in lines.
     scroll: f32,
+    pan: Option<Pan>,
+    /// Scrolls while the pointer is held away from where `pan` began.
+    pan_ticker: Option<Task<()>>,
     /// Text being composed by an input method.
     marked: String,
 }
@@ -180,6 +204,8 @@ impl TerminalView {
             resize: None,
             geometry: None,
             selecting: false,
+            pan: None,
+            pan_ticker: None,
             reporting: None,
             last_report: None,
             grabbed: None,
@@ -502,18 +528,76 @@ impl TerminalView {
                 self.selecting = true;
                 cx.notify();
             }
-            // The primary selection exists only on Linux.
-            #[cfg(target_os = "linux")]
+            // Released without moving it pastes.
             MouseButton::Middle => {
-                let text = cx.read_from_primary().and_then(|item| item.text());
-                self.paste_text(text, cx);
+                self.pan = Some(Pan {
+                    origin: event.position,
+                    position: event.position,
+                    modifiers: event.modifiers,
+                    cell: (column, row),
+                    moved: false,
+                    pending: 0.0,
+                });
             }
             _ => {}
         }
     }
 
+    /// Follows the pointer while the middle button scrolls.
+    fn pan_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(pan) = &mut self.pan else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Middle) {
+            // Released where we could not see it.
+            self.pan = None;
+            self.pan_ticker = None;
+            return;
+        }
+        pan.position = event.position;
+        let away = f32::from((pan.position.y - pan.origin.y).abs());
+        if !pan.moved && away > PAN_DEAD_ZONE {
+            pan.moved = true;
+            self.pan_ticker = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(PAN_TICK).await;
+                    if !this
+                        .update(cx, |this, cx| this.pan_tick(cx))
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Scrolls for the time passed; false once the middle button is up.
+    fn pan_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let line = self.geometry.map_or(18.0, |g| f32::from(g.cell.height));
+        let Some(pan) = &mut self.pan else {
+            return false;
+        };
+        // Below the starting point scrolls towards the newest output.
+        let offset = f32::from(pan.position.y - pan.origin.y);
+        let beyond = (offset.abs() - PAN_DEAD_ZONE).max(0.0);
+        let speed = (beyond / line * PAN_SPEED).min(PAN_MAX);
+        pan.pending -= offset.signum() * speed * PAN_TICK.as_secs_f32();
+        let lines = pan.pending.trunc() as i32;
+        pan.pending -= lines as f32;
+        let (modifiers, (column, row)) = (pan.modifiers, pan.cell);
+        if lines != 0 {
+            self.scroll_lines(lines, modifiers, column, row, cx);
+        }
+        true
+    }
+
     /// Movement anywhere in the window, so that drags can leave the terminal.
     fn mouse_move(&mut self, event: &MouseMoveEvent, inside: bool, cx: &mut Context<Self>) {
+        if self.pan.is_some() {
+            self.pan_move(event, cx);
+            return;
+        }
         let over = self.on_scrollbar(event.position);
         if std::mem::replace(&mut self.over_scrollbar, over) != over {
             cx.notify();
@@ -565,6 +649,20 @@ impl TerminalView {
     }
 
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Middle
+            && let Some(pan) = self.pan.take()
+        {
+            self.pan_ticker = None;
+            // The primary selection exists only on Linux.
+            #[cfg(target_os = "linux")]
+            if !pan.moved {
+                let text = cx.read_from_primary().and_then(|item| item.text());
+                self.paste_text(text, cx);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = pan;
+            return;
+        }
         if event.button == MouseButton::Left && self.grabbed.take().is_some() {
             cx.notify();
             return;
@@ -606,15 +704,29 @@ impl TerminalView {
             return;
         }
         self.scroll -= lines as f32;
+        self.scroll_lines(lines, event.modifiers, column, row, cx);
+        cx.stop_propagation();
+    }
+
+    /// Scrolls `lines` up (negative: down), or tells the program to, as the
+    /// wheel does.
+    fn scroll_lines(
+        &mut self,
+        lines: i32,
+        modifiers: Modifiers,
+        column: usize,
+        row: usize,
+        cx: &mut Context<Self>,
+    ) {
         let mode = *self.term.mode();
         let count = lines.unsigned_abs().min(50);
-        if self.wants_mouse(event.modifiers) {
+        if self.wants_mouse(modifiers) {
             let button = if lines > 0 { 64 } else { 65 };
             for _ in 0..count {
-                self.report(button, true, false, event.modifiers, column, row);
+                self.report(button, true, false, modifiers, column, row);
             }
         } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
-            && !event.modifiers.shift
+            && !modifiers.shift
         {
             // Pagers get arrow keys.
             let key = if lines > 0 { "up" } else { "down" };
@@ -625,7 +737,6 @@ impl TerminalView {
         } else {
             self.scroll_by(Scroll::Delta(lines), cx);
         }
-        cx.stop_propagation();
     }
 
     fn rgb_of(&self, color: Color) -> u32 {
