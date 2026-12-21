@@ -18,6 +18,12 @@ struct Daemon {
 
 impl Daemon {
     fn new(name: &str) -> Self {
+        Self::with_config(name, "", &[])
+    }
+
+    /// A daemon with `extra` appended to its config file and `themes` written
+    /// into its themes directory.
+    fn with_config(name: &str, extra: &str, themes: &[(&str, &str)]) -> Self {
         // Short, as socket paths must be, and free of symlinks (macOS links
         // /tmp), so that directories compare equal to the ones reported back.
         let root = PathBuf::from(format!("/tmp/lmux-e2e-{}-{name}", std::process::id()));
@@ -26,9 +32,13 @@ impl Daemon {
         let root = root.canonicalize().unwrap();
         std::fs::write(
             root.join("config.toml"),
-            "shell = \"/bin/sh\"\ndesktop_notifications = false\n",
+            format!("shell = \"/bin/sh\"\ndesktop_notifications = false\n{extra}"),
         )
         .unwrap();
+        for (name, contents) in themes {
+            std::fs::create_dir_all(root.join("themes")).unwrap();
+            std::fs::write(root.join("themes").join(format!("{name}.toml")), contents).unwrap();
+        }
         let mut daemon = Self { root, child: None };
         daemon.start();
         daemon
@@ -421,4 +431,32 @@ fn notifications_status_and_errors() {
         .call(Command::CloseSurface { surface: 999 })
         .unwrap_err();
     assert!(error.to_string().contains("999"));
+}
+
+#[test]
+fn terminals_answer_colour_queries_with_their_theme() {
+    let daemon = Daemon::with_config(
+        "theme",
+        "theme = \"night\"\n",
+        &[("night", "background = \"#101010\"\n")],
+    );
+    let (workspace, surface) = daemon.workspace(None);
+    // Asks the daemon what the background colour is, then prints the reply
+    // with everything but its text stripped away.
+    daemon.send(
+        surface,
+        "stty -icanon min 0 time 2 -echo; printf '\\033]11;?\\033\\\\'; \
+         dd bs=64 count=1 2>/dev/null | tr -cd '0-9a-z/:'; echo; \
+         stty echo icanon\n",
+    );
+    wait("the answer to the query", || {
+        daemon
+            .screen(surface)
+            .contains("rgb:1010/1010/1010")
+            .then_some(())
+    });
+    daemon
+        .client()
+        .call(Command::CloseWorkspace { workspace })
+        .unwrap();
 }

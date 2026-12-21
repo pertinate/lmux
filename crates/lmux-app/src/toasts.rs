@@ -7,7 +7,7 @@ use lmux_core::model::Id;
 
 use crate::app::LmuxApp;
 use crate::panes::button;
-use crate::theme::{self, Settings, color};
+use crate::theme::{Settings, ThemeAccess, color};
 
 /// More than this and the oldest make way.
 const MOST: usize = 3;
@@ -85,6 +85,7 @@ impl LmuxApp {
     }
 
     pub fn render_toasts(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme();
         let cards: Vec<_> = self
             .toasts
             .shown
@@ -108,12 +109,12 @@ impl LmuxApp {
                     .px_3()
                     .py_2()
                     .cursor_pointer()
-                    .bg(color(theme::PANEL))
+                    .bg(color(colors.panel))
                     .border_1()
-                    .border_color(color(theme::ACCENT))
+                    .border_color(color(colors.accent))
                     .rounded_md()
                     .shadow_lg()
-                    .hover(|s| s.bg(color(theme::SELECTED)))
+                    .hover(|s| s.bg(color(colors.selected)))
                     .child(
                         div()
                             .flex()
@@ -124,10 +125,10 @@ impl LmuxApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(color(theme::ACCENT))
+                                    .text_color(color(colors.accent))
                                     .child(SharedString::from(n.title.clone())),
                             )
-                            .child(button("toast-close", "\u{00d7}").on_click(cx.listener(
+                            .child(button("toast-close", "\u{00d7}", cx).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.dismiss_toast(id, cx);
@@ -149,7 +150,7 @@ impl LmuxApp {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(color(theme::MUTED))
+                            .text_color(color(colors.muted))
                             .child(SharedString::from(workspace)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {

@@ -11,15 +11,15 @@ use lmux_core::protocol::Command;
 use crate::app::LmuxApp;
 use crate::drag::{DraggedTab, DraggedWorkspace};
 use crate::panes::button;
-use crate::theme::{self, color, parse_color};
+use crate::theme::{Theme, ThemeAccess, color, parse_color};
 
-fn badge(count: usize) -> AnyElement {
+fn badge(count: usize, colors: Theme) -> AnyElement {
     div()
         .flex_none()
         .px_1p5()
         .rounded_full()
-        .bg(color(theme::ACCENT))
-        .text_color(color(theme::CHROME))
+        .bg(color(colors.accent))
+        .text_color(color(colors.chrome))
         .text_size(px(11.))
         .child(SharedString::from(count.to_string()))
         .into_any_element()
@@ -44,6 +44,7 @@ fn detail(text: String, tint: u32) -> gpui::Div {
 
 impl LmuxApp {
     pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let unread = self.state.notifications.iter().filter(|n| n.unread).count();
         let header = div()
             .flex()
@@ -53,16 +54,16 @@ impl LmuxApp {
             .px_2()
             .h(px(34.))
             .border_b_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .child(
                 div()
                     .flex()
                     .gap_1()
                     .child(
-                        button("new-workspace", "+ Workspace")
+                        button("new-workspace", "+ Workspace", cx)
                             .on_click(cx.listener(|this, _, _, _| this.new_workspace(None))),
                     )
-                    .child(button("new-group", "+ Group").on_click(
+                    .child(button("new-group", "+ Group", cx).on_click(
                         cx.listener(|this, _, window, cx| this.prompt_new_group(None, window, cx)),
                     )),
             )
@@ -72,8 +73,8 @@ impl LmuxApp {
                     .flex()
                     .gap_1()
                     .items_center()
-                    .child(button("bell-button", "\u{1f514}"))
-                    .when(unread > 0, |d| d.child(badge(unread)))
+                    .child(button("bell-button", "\u{1f514}", cx))
+                    .when(unread > 0, |d| d.child(badge(unread, colors)))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.notifications_open = !this.notifications_open;
                         cx.notify();
@@ -116,19 +117,19 @@ impl LmuxApp {
                 .pt_2()
                 .pb_1()
                 .text_size(px(11.))
-                .text_color(color(theme::MUTED))
-                .drag_over::<DraggedWorkspace>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+                .text_color(color(colors.muted))
+                .drag_over::<DraggedWorkspace>(move |s, _, _, _| s.bg(color(colors.selected)))
                 .on_drop(cx.listener(|this, dragged: &DraggedWorkspace, _, _| {
                     this.move_workspace(dragged.id, None, None)
                 }))
-                .drag_over::<DraggedTab>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+                .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(color(colors.selected)))
                 .on_drop(cx.listener(|this, dragged: &DraggedTab, window, cx| {
                     let target = MoveTarget::NewWorkspace { group: None };
                     this.apply_move(MoveSource::Surface(dragged.surface), target, window, cx)
                 }))
                 .child("UNGROUPED")
                 .child(
-                    button("ungrouped-add", "+")
+                    button("ungrouped-add", "+", cx)
                         .text_size(px(13.))
                         .on_click(cx.listener(|this, _, _, _| this.new_workspace(None))),
                 )
@@ -147,13 +148,13 @@ impl LmuxApp {
                 .px_2()
                 .py_1()
                 .border_t_1()
-                .border_color(color(theme::BORDER))
+                .border_color(color(colors.border))
                 .children(recent.map(|entry| {
                     let tint = match entry.level.as_str() {
-                        "error" => theme::DANGER,
-                        "warning" => theme::WARNING,
-                        "success" => theme::OK,
-                        _ => theme::MUTED,
+                        "error" => colors.danger,
+                        "warning" => colors.warning,
+                        "success" => colors.ok,
+                        _ => colors.muted,
                     };
                     detail(entry.message.clone(), tint)
                 }))
@@ -166,7 +167,7 @@ impl LmuxApp {
             .flex()
             .flex_col()
             .border_r_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .child(header)
             .child(
                 div()
@@ -199,6 +200,7 @@ impl LmuxApp {
         unread: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         let id = group.id;
         let collapsed = group.collapsed;
         let tint = group.settings.color.as_deref().and_then(parse_color);
@@ -211,7 +213,7 @@ impl LmuxApp {
             .child(
                 div()
                     .w(px(10.))
-                    .text_color(color(theme::MUTED))
+                    .text_color(color(colors.muted))
                     .child(if collapsed { "\u{25b8}" } else { "\u{25be}" }),
             )
             .child(
@@ -222,15 +224,15 @@ impl LmuxApp {
                     .when_some(tint, |d, tint| d.text_color(color(tint)))
                     .child(SharedString::from(group.name.clone())),
             )
-            .when(collapsed && unread > 0, |d| d.child(badge(unread)))
+            .when(collapsed && unread > 0, |d| d.child(badge(unread, colors)))
             .child(
                 div()
                     .text_size(px(11.))
-                    .text_color(color(theme::MUTED))
+                    .text_color(color(colors.muted))
                     .child(SharedString::from(count.to_string())),
             )
             .child(
-                button(("group-add", id as usize), "+").on_click(cx.listener(
+                button(("group-add", id as usize), "+", cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.new_workspace(Some(id));
                         if collapsed {
@@ -250,18 +252,18 @@ impl LmuxApp {
             .px_2()
             .py_1()
             .cursor_pointer()
-            .hover(|s| s.bg(color(theme::HOVER)))
-            .drag_over::<DraggedWorkspace>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+            .hover(|s| s.bg(color(colors.hover)))
+            .drag_over::<DraggedWorkspace>(move |s, _, _, _| s.bg(color(colors.selected)))
             .on_drop(cx.listener(move |this, dragged: &DraggedWorkspace, _, _| {
                 this.move_workspace(dragged.id, Some(id), None)
             }))
-            .drag_over::<DraggedTab>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+            .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(color(colors.selected)))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
                 let target = MoveTarget::NewWorkspace { group: Some(id) };
                 this.apply_move(MoveSource::Surface(dragged.surface), target, window, cx)
             }))
             .child(header)
-            .children(directory.map(|d| detail(d, theme::MUTED).pl(px(16.))))
+            .children(directory.map(|d| detail(d, colors.muted).pl(px(16.))))
             .on_click(cx.listener(move |this, _, _, _| {
                 this.send(Command::SetGroupCollapsed {
                     group: id,
@@ -283,6 +285,7 @@ impl LmuxApp {
         indented: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         let id = ws.id;
         let group = ws.group;
         let selected = self.state.active().is_some_and(|a| a.id == id);
@@ -341,27 +344,27 @@ impl LmuxApp {
             .border_l_2()
             .border_color(color(match (selected, tint) {
                 (_, Some(tint)) => tint,
-                (true, None) => theme::ACCENT,
-                (false, None) => theme::CHROME,
+                (true, None) => colors.accent,
+                (false, None) => colors.chrome,
             }))
-            .when(selected, |d| d.bg(color(theme::SELECTED)))
-            .when(!selected, |d| d.hover(|s| s.bg(color(theme::HOVER))))
+            .when(selected, |d| d.bg(color(colors.selected)))
+            .when(!selected, |d| d.hover(|s| s.bg(color(colors.hover))))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
                     .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                    .when(unread > 0, |d| d.child(badge(unread))),
+                    .when(unread > 0, |d| d.child(badge(unread, colors))),
             )
-            .child(detail(context.join(" \u{00b7} "), theme::MUTED))
-            .children(latest.map(|text| detail(text, theme::ACCENT)))
+            .child(detail(context.join(" \u{00b7} "), colors.muted))
+            .children(latest.map(|text| detail(text, colors.accent)))
             .children(ws.status.iter().map(|(key, entry)| {
                 let tint = entry
                     .color
                     .as_deref()
                     .and_then(parse_color)
-                    .unwrap_or(theme::WARNING);
+                    .unwrap_or(colors.warning);
                 detail(format!("{key}: {}", entry.value), tint)
             }))
             .children(ws.progress.as_ref().map(|progress| {
@@ -373,19 +376,19 @@ impl LmuxApp {
                         progress
                             .label
                             .clone()
-                            .map(|label| detail(label, theme::MUTED)),
+                            .map(|label| detail(label, colors.muted)),
                     )
                     .child(
                         div()
                             .h(px(3.))
                             .w_full()
                             .rounded_full()
-                            .bg(color(theme::BORDER))
+                            .bg(color(colors.border))
                             .child(
                                 div()
                                     .h_full()
                                     .rounded_full()
-                                    .bg(color(theme::ACCENT))
+                                    .bg(color(colors.accent))
                                     .w(relative(progress.value)),
                             ),
                     )
@@ -411,14 +414,14 @@ impl LmuxApp {
         .on_drag(DraggedWorkspace { id, label }, |dragged, _, _, cx| {
             cx.new(|_| dragged.clone())
         })
-        .drag_over::<DraggedWorkspace>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+        .drag_over::<DraggedWorkspace>(move |s, _, _, _| s.bg(color(colors.selected)))
         .on_drop(cx.listener(move |this, dragged: &DraggedWorkspace, _, _| {
             if dragged.id != id {
                 this.move_workspace(dragged.id, group, Some(id))
             }
         }))
         // A tab dropped on an entry joins it.
-        .drag_over::<DraggedTab>(|s, _, _, _| s.bg(color(theme::SELECTED)))
+        .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(color(colors.selected)))
         .on_drop(cx.listener(move |this, dragged: &DraggedTab, window, cx| {
             let pane = this.state.workspace(id).map(|w| w.focused_pane);
             if let Some(pane) = pane {

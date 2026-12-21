@@ -11,6 +11,9 @@ pub use toml_edit::Value;
 pub struct Config {
     /// Monospace font family. Empty means "ask fontconfig".
     pub font_family: String,
+    /// Theme to draw with: the built-in `default`, or the name of a file in
+    /// `paths::themes_dir`. Empty means the default.
+    pub theme: String,
     pub font_size: f32,
     /// Lines of scrollback per terminal.
     pub scrollback_lines: usize,
@@ -22,6 +25,15 @@ pub struct Config {
     pub desktop_notifications: bool,
     /// Seconds a pop-up stays inside the app; 0 keeps it until dismissed.
     pub notification_seconds: u64,
+    /// Raise notifications from the OSC 9, 777 and 99 escape sequences.
+    pub osc_notifications: bool,
+    /// Follow the shell's working directory from OSC 7.
+    pub osc_cwd: bool,
+    /// Show progress bars from OSC 9;4.
+    pub osc_progress: bool,
+    /// Act on programs reporting their status with OSC 7501: status entries,
+    /// progress, notifications and answering support queries.
+    pub program_status: bool,
     /// Let release builds ask GitHub whether there is a newer one.
     pub check_for_updates: bool,
 }
@@ -30,12 +42,17 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             font_family: String::new(),
+            theme: String::new(),
             font_size: 14.0,
             scrollback_lines: 10_000,
             history_megabytes: 4,
             shell: String::new(),
             desktop_notifications: true,
             notification_seconds: 8,
+            osc_notifications: true,
+            osc_cwd: true,
+            osc_progress: true,
+            program_status: true,
             check_for_updates: true,
         }
     }

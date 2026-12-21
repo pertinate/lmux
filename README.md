@@ -199,6 +199,25 @@ Inside an lmux terminal, commands default to that terminal and its workspace
 
 Programs can also notify with the OSC 9, 777 or 99 escape sequences.
 
+lmux understands OSC 7501, the program status protocol, so build runners and
+coding agents can say what they are doing, even over SSH:
+
+```sh
+printf '\e]7501;state=working:app=build:progress=40\e\\'
+printf '\e]7501;state=blocked:kind=permission:msg=%s\e\\' "$(printf 'Approve deploy' | base64)"
+printf '\e]7501;state=done:app=build\e\\'
+```
+
+Each record shows in the workspace's status list (and progress bar, with
+`progress=0-100`). A new `blocked`, `done` or `error` raises a notification.
+`working` and `blocked` records end at the next shell prompt (OSC 133;A), and
+`state=clear` removes records. Queries (`OSC 7501 ; ?`) are answered. Turn it
+all off under **Settings** → **Notifications** (`program_status = false`); lmux
+then ignores the reports and does not answer queries.
+
+Also understood: OSC 7 (the shell's working directory, for local paths), OSC 9;4
+(progress), OSC 0/2 (titles), OSC 8 (hyperlinks) and OSC 52 (copy to clipboard).
+
 Every notification pops up inside lmux. The pop-up waits while the window is in
 the background, and the window title counts what is unread. Set how long pop-ups
 stay under **Settings** → **Notifications** (8 seconds by default). A system
@@ -246,12 +265,17 @@ It saves to `~/.config/lmux/config.toml`, all optional:
 
 ```toml
 font_family = "JetBrainsMono Nerd Font"  # default: the system's monospace
+theme = "nord"               # default: the built-in theme, "default"
 font_size = 14.0
 scrollback_lines = 10000
 history_megabytes = 4         # raw output saved per terminal
 shell = "/usr/bin/zsh"        # default: $SHELL
 desktop_notifications = true  # uses notify-send
 notification_seconds = 8      # pop-ups inside lmux; 0 keeps them until dismissed
+osc_notifications = true      # OSC 9, 777 and 99 pop-ups
+osc_cwd = true                # OSC 7 working directory
+osc_progress = true           # OSC 9;4 progress bars
+program_status = true         # act on OSC 7501 status reports from programs
 check_for_updates = true      # release builds ask GitHub for new versions
 ```
 
@@ -260,11 +284,55 @@ Font.
 
 If you edit the file by hand, restart lmux and its daemon to apply it.
 
+## Themes
+
+The theme picker in **Settings → Appearance** lists the built-in theme and every
+file in `~/.config/lmux/themes`. A theme file names the colours it wants; the
+rest keep the built-in values:
+
+```toml
+# ~/.config/lmux/themes/nord.toml
+foreground = "#d8dee9"
+background = "#2e3440"
+cursor = "#d08770"
+selection = "#434c5e"
+
+# The window itself.
+chrome = "#2e3440"
+panel = "#3b4252"
+border = "#4c566a"
+text = "#d8dee9"
+muted = "#616e88"
+accent = "#88c0d0"
+
+# Last, as a TOML table runs to the end of the file: the sixteen colours
+# programs pick from, black through bright_white.
+[ansi]
+black = "#3b4252"
+red = "#bf616a"
+green = "#a3be8c"
+yellow = "#ebcb8b"
+blue = "#8fbcbb"
+magenta = "#b48ead"
+cyan = "#88c0d0"
+white = "#e5e9f0"
+```
+
+Colours are `#rrggbb`, or a number such as `0x88c0d0`. `chrome`, `panel`,
+`hover`, `selected`, `border`, `text`, `muted`, `accent`, `warning`, `danger`
+and `ok` colour the interface; `foreground`, `background`, `cursor`,
+`selection` and `[ansi]` colour the terminals. A file that does not parse, such
+as one with keys written after `[ansi]`, is reported in the settings dialog and
+lmux carries on with the built-in theme.
+
+Terminals opened after a theme change use it; those already open keep theirs.
+
 ## Files and security
 
 | Path | Contents |
 |---|---|
 | `$XDG_RUNTIME_DIR/lmux/lmux.sock` | Control socket |
+| `~/.config/lmux/themes/` | Your themes, one file each |
 | `~/.local/share/lmux/state.json` | Layout |
 | `~/.local/share/lmux/sessions/` | Terminal output |
 | `~/.local/share/lmux/lmuxd.log` | Daemon errors |
