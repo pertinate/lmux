@@ -6,12 +6,14 @@ use gpui::{
     deferred, div, prelude::*, px,
 };
 use lmux_core::config::{Config, Value};
+use lmux_core::paths::themes_dir;
 use lmux_core::protocol::Command;
+use lmux_core::theme::{self as colours, Theme};
 
 use crate::app::LmuxApp;
 use crate::overlay::Field;
 use crate::panes::button;
-use crate::theme::{self, Settings, color};
+use crate::theme::{Settings, ThemeAccess, color};
 use crate::update;
 use crate::updates_ui::UpdateStatus;
 
@@ -120,6 +122,10 @@ impl Number {
 #[derive(Clone, Copy)]
 enum Switch {
     SystemNotifications,
+    OscNotifications,
+    OscCwd,
+    OscProgress,
+    ProgramStatus,
     UpdateChecks,
 }
 
@@ -131,8 +137,32 @@ pub struct SettingsDialog {
     focus: FocusHandle,
 }
 
+/// The built-in theme, then the ones written as files beside the config.
+fn themes() -> Vec<(SharedString, Theme)> {
+    let dir = themes_dir();
+    let mut themes = colours::available(&dir)
+        .into_iter()
+        .filter_map(|name| {
+            colours::read(&dir, &name)
+                .ok()
+                .map(|theme| (SharedString::from(name), theme))
+        })
+        .collect::<Vec<_>>();
+    // The built-in one, unless a file of its name stands in for it.
+    if !themes.iter().any(|(name, _)| name == colours::DEFAULT) {
+        themes.insert(0, (colours::DEFAULT.into(), Theme::default()));
+    }
+    themes
+}
+
 /// A labelled row with its control at the right.
-fn row(label: &'static str, hint: &'static str, control: impl IntoElement) -> gpui::Div {
+fn row(
+    label: &'static str,
+    hint: &'static str,
+    control: impl IntoElement,
+    cx: &impl ThemeAccess,
+) -> gpui::Div {
+    let colors = cx.theme();
     div()
         .flex()
         .items_center()
@@ -148,7 +178,7 @@ fn row(label: &'static str, hint: &'static str, control: impl IntoElement) -> gp
                 .child(
                     div()
                         .text_size(px(11.))
-                        .text_color(color(theme::MUTED))
+                        .text_color(color(colors.muted))
                         .child(hint),
                 ),
         )
@@ -256,6 +286,7 @@ impl LmuxApp {
         placeholder: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         let editing = self
             .settings
             .as_ref()
@@ -277,16 +308,16 @@ impl LmuxApp {
             .rounded_sm()
             .border_1()
             .border_color(color(if editing.is_some() {
-                theme::ACCENT
+                colors.accent
             } else {
-                theme::BORDER
+                colors.border
             }))
-            .bg(color(theme::CHROME))
+            .bg(color(colors.chrome))
             .cursor_text()
-            .when(empty, |d| d.text_color(color(theme::MUTED)))
+            .when(empty, |d| d.text_color(color(colors.muted)))
             .child(
                 div()
-                    .when(selected, |d| d.bg(color(theme::SELECTED)))
+                    .when(selected, |d| d.bg(color(colors.selected)))
                     .child(if empty { placeholder } else { text.into() }),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -310,13 +341,14 @@ impl LmuxApp {
     }
 
     fn number_setting(&self, which: Number, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let value = which.label(&cx.global::<Settings>().config);
         let step = |suffix: &'static str, label: &'static str, steps: f64| {
             let id: ElementId = SharedString::from(format!("{}-{suffix}", which.key())).into();
-            button(id, label)
+            button(id, label, cx)
                 .px_2()
                 .border_1()
-                .border_color(color(theme::BORDER))
+                .border_color(color(colors.border))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.commit_text(window, cx);
                     let value = which.stepped(&cx.global::<Settings>().config, steps);
@@ -340,9 +372,14 @@ impl LmuxApp {
     }
 
     fn switch_setting(&self, which: Switch, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let config = &cx.global::<Settings>().config;
         let (key, on) = match which {
             Switch::SystemNotifications => ("desktop_notifications", config.desktop_notifications),
+            Switch::OscNotifications => ("osc_notifications", config.osc_notifications),
+            Switch::OscCwd => ("osc_cwd", config.osc_cwd),
+            Switch::OscProgress => ("osc_progress", config.osc_progress),
+            Switch::ProgramStatus => ("program_status", config.program_status),
             Switch::UpdateChecks => ("check_for_updates", config.check_for_updates),
         };
         div()
@@ -353,9 +390,9 @@ impl LmuxApp {
             .p(px(2.))
             .rounded_full()
             .cursor_pointer()
-            .bg(color(if on { theme::ACCENT } else { theme::BORDER }))
+            .bg(color(if on { colors.accent } else { colors.border }))
             .when(on, |d| d.justify_end())
-            .child(div().size(px(16.)).rounded_full().bg(color(theme::TEXT)))
+            .child(div().size(px(16.)).rounded_full().bg(color(colors.text)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.commit_text(window, cx);
                 this.change_setting(key, Some((!on).into()), window, cx);
@@ -367,6 +404,7 @@ impl LmuxApp {
     }
 
     fn update_controls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let status = match &self.update {
             UpdateStatus::Quiet => String::new(),
             UpdateStatus::Checking => "Checking\u{2026}".into(),
@@ -388,8 +426,8 @@ impl LmuxApp {
                     "Download"
                 };
                 Some(
-                    button("settings-install", label)
-                        .text_color(color(theme::ACCENT))
+                    button("settings-install", label, cx)
+                        .text_color(color(colors.accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.install_update(chosen.clone(), cx)
                         })),
@@ -406,9 +444,9 @@ impl LmuxApp {
                     .flex()
                     .gap_2()
                     .child(
-                        button("settings-check", "Check now")
+                        button("settings-check", "Check now", cx)
                             .border_1()
-                            .border_color(color(theme::BORDER))
+                            .border_color(color(colors.border))
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.check_for_updates(true, cx)),
                             ),
@@ -417,8 +455,83 @@ impl LmuxApp {
             )
             .child(
                 div()
-                    .when(failed, |d| d.text_color(color(theme::DANGER)))
+                    .when(failed, |d| d.text_color(color(colors.danger)))
                     .child(SharedString::from(status)),
+            )
+            .into_any_element()
+    }
+
+    /// The themes to choose between, each shown by a few of its colours.
+    fn theme_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
+        let chosen = cx.global::<Settings>().config.theme.clone();
+        let problem = cx.global::<Settings>().theme_error.clone();
+        let choices = themes().into_iter().map(|(name, theme)| {
+            // The built-in theme is the config's empty value.
+            let builtin = name == colours::DEFAULT;
+            let picked = if builtin {
+                chosen.is_empty()
+            } else {
+                chosen == name
+            };
+            let swatches = theme
+                .preview()
+                .into_iter()
+                .map(|tint| div().size(px(14.)).rounded_sm().bg(color(tint)));
+            div()
+                .id(name.clone())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_2()
+                .py_1p5()
+                .rounded_sm()
+                .border_1()
+                .border_color(color(if picked { colors.accent } else { colors.border }))
+                .cursor_pointer()
+                .child(div().flex().gap_1().children(swatches))
+                .child(div().text_size(px(11.)).child(name.clone()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.commit_text(window, cx);
+                    let value = (!builtin).then(|| Value::from(name.to_string()));
+                    this.change_setting("theme", value, window, cx);
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child("Theme")
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(colors.muted))
+                    .child("The colours of the interface and of terminals."),
+            )
+            .child(
+                div()
+                    .id("theme-list")
+                    .overflow_y_scroll()
+                    .max_h(px(120.))
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(choices),
+            )
+            .children(problem.map(|problem| {
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(colors.danger))
+                    .child(problem)
+            }))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(color(colors.muted))
+                    .child(SharedString::from(format!(
+                        "Themes are the files in {}",
+                        themes_dir().display()
+                    ))),
             )
             .into_any_element()
     }
@@ -428,17 +541,16 @@ impl LmuxApp {
             Section::Appearance => {
                 let font = cx.global::<Settings>().font_family.clone();
                 vec![
+                    self.theme_setting(cx).into_any_element(),
                     row(
                         "Font",
                         "A monospace font family. Empty uses the system's.",
-                        self.text_setting(Text::Font, font, cx),
-                    )
+                        self.text_setting(Text::Font, font, cx), cx)
                     .into_any_element(),
                     row(
                         "Font size",
                         "Zoom shortcuts change it until you quit.",
-                        self.number_setting(Number::FontSize, cx),
-                    )
+                        self.number_setting(Number::FontSize, cx), cx)
                     .into_any_element(),
                 ]
             }
@@ -446,34 +558,49 @@ impl LmuxApp {
                 row(
                     "Shell",
                     "Used by new terminals.",
-                    self.text_setting(Text::Shell, "System default".into(), cx),
-                )
+                    self.text_setting(Text::Shell, "System default".into(), cx), cx)
                 .into_any_element(),
                 row(
                     "Scrollback lines",
                     "For terminals opened from now on.",
-                    self.number_setting(Number::Scrollback, cx),
-                )
+                    self.number_setting(Number::Scrollback, cx), cx)
                 .into_any_element(),
                 row(
                     "Saved history (MB)",
                     "Output kept per new terminal across restarts.",
-                    self.number_setting(Number::History, cx),
-                )
+                    self.number_setting(Number::History, cx), cx)
                 .into_any_element(),
             ],
             Section::Notifications => vec![
                 row(
                     "Pop-up duration",
                     "How long notifications stay on screen in lmux. Never keeps them until dismissed.",
-                    self.number_setting(Number::NotificationSeconds, cx),
-                )
+                    self.number_setting(Number::NotificationSeconds, cx), cx)
                 .into_any_element(),
                 row(
                     "System notifications",
                     "For terminals you are not viewing. `lmux notify --system` always sends one.",
-                    self.switch_setting(Switch::SystemNotifications, cx),
-                )
+                    self.switch_setting(Switch::SystemNotifications, cx), cx)
+                .into_any_element(),
+                row(
+                    "Escape-sequence notifications",
+                    "Pop-ups from programs using OSC 9, 777 or 99.",
+                    self.switch_setting(Switch::OscNotifications, cx), cx)
+                .into_any_element(),
+                row(
+                    "Working directory (OSC 7)",
+                    "Follow the directory the shell reports, for new splits and the sidebar.",
+                    self.switch_setting(Switch::OscCwd, cx), cx)
+                .into_any_element(),
+                row(
+                    "Progress bars (OSC 9;4)",
+                    "Show progress that programs report in the workspace.",
+                    self.switch_setting(Switch::OscProgress, cx), cx)
+                .into_any_element(),
+                row(
+                    "Program status (OSC 7501)",
+                    "Lets programs report working, blocked, done or failed in the sidebar and notifications.",
+                    self.switch_setting(Switch::ProgramStatus, cx), cx)
                 .into_any_element(),
             ],
             Section::Updates => {
@@ -493,8 +620,7 @@ impl LmuxApp {
                     row(
                         "Check automatically",
                         "Release builds ask GitHub now and then.",
-                        self.switch_setting(Switch::UpdateChecks, cx),
-                    )
+                        self.switch_setting(Switch::UpdateChecks, cx), cx)
                     .into_any_element(),
                 ]
             }
@@ -502,6 +628,7 @@ impl LmuxApp {
     }
 
     pub fn render_settings(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme();
         let dialog = self.settings.as_ref()?;
         let (section, error, focus) = (dialog.section, dialog.error.clone(), dialog.focus.clone());
         let tabs = Section::ALL.into_iter().map(|tab| {
@@ -511,10 +638,10 @@ impl LmuxApp {
                 .py_1p5()
                 .rounded_sm()
                 .cursor_pointer()
-                .when(tab == section, |d| d.bg(color(theme::SELECTED)))
+                .when(tab == section, |d| d.bg(color(colors.selected)))
                 .when(tab != section, |d| {
-                    d.text_color(color(theme::MUTED))
-                        .hover(|s| s.bg(color(theme::HOVER)))
+                    d.text_color(color(colors.muted))
+                        .hover(|s| s.bg(color(colors.hover)))
                 })
                 .child(tab.name())
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -532,9 +659,9 @@ impl LmuxApp {
             .gap_0p5()
             .w(px(160.))
             .p_2()
-            .bg(color(theme::CHROME))
+            .bg(color(colors.chrome))
             .border_r_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .child(div().px_3().pt_1().pb_2().child("Settings"))
             .children(tabs.collect::<Vec<_>>());
         let content = div()
@@ -554,17 +681,17 @@ impl LmuxApp {
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(section.name()),
                     )
-                    .child(button("settings-close", "\u{00d7}").on_click(
+                    .child(button("settings-close", "\u{00d7}", cx).on_click(
                         cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
                     )),
             )
             .children(self.settings_rows(section, cx))
-            .children(error.map(|error| div().text_color(color(theme::DANGER)).child(error)))
+            .children(error.map(|error| div().text_color(color(colors.danger)).child(error)))
             .child(div().flex_1())
             .child(
                 div()
                     .text_size(px(11.))
-                    .text_color(color(theme::MUTED))
+                    .text_color(color(colors.muted))
                     .child(SharedString::from(format!(
                         "Saved to {}",
                         lmux_core::paths::config_file().display()
@@ -580,9 +707,9 @@ impl LmuxApp {
             .max_w_full()
             .h(px(400.))
             .overflow_hidden()
-            .bg(color(theme::PANEL))
+            .bg(color(colors.panel))
             .border_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .rounded_lg()
             .shadow_lg()
             .child(navigation)

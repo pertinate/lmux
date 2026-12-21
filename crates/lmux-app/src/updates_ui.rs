@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use crate::app::LmuxApp;
 use crate::panes::button;
 use crate::settings_ui::Section;
-use crate::theme::{self, Settings, color};
+use crate::theme::{Settings, ThemeAccess, color};
 use crate::update::{self, Release};
 
 /// How often a long-running app looks again.
@@ -114,17 +114,19 @@ impl LmuxApp {
     }
 
     pub fn render_update_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme();
         let banner = div()
             .flex()
             .gap_3()
             .items_center()
             .justify_center()
             .p_2()
-            .bg(color(theme::PANEL));
-        let dismiss = button("update-dismiss", "Later").on_click(cx.listener(|this, _, _, cx| {
-            this.update = UpdateStatus::Quiet;
-            cx.notify();
-        }));
+            .bg(color(colors.panel));
+        let dismiss =
+            button("update-dismiss", "Later", cx).on_click(cx.listener(|this, _, _, cx| {
+                this.update = UpdateStatus::Quiet;
+                cx.notify();
+            }));
         let banner = match &self.update {
             UpdateStatus::Quiet | UpdateStatus::Checking | UpdateStatus::UpToDate => return None,
             UpdateStatus::Available(release) => {
@@ -148,14 +150,15 @@ impl LmuxApp {
                             } else {
                                 "Download"
                             },
+                            cx,
                         )
-                        .text_color(color(theme::ACCENT))
+                        .text_color(color(colors.accent))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.install_update(chosen.clone(), cx)
                         })),
                     )
                     .child(
-                        button("update-notes", "Release notes")
+                        button("update-notes", "Release notes", cx)
                             .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page))),
                     )
                     .child(dismiss)
@@ -165,7 +168,7 @@ impl LmuxApp {
                 release.version
             ))),
             UpdateStatus::Failed(message) => banner
-                .text_color(color(theme::DANGER))
+                .text_color(color(colors.danger))
                 .child(message.clone())
                 .child(dismiss),
         };
@@ -173,6 +176,7 @@ impl LmuxApp {
     }
 
     pub fn render_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let note = match &self.update {
             UpdateStatus::Available(_) => Some("update"),
             UpdateStatus::Installing(_) => Some("updating\u{2026}"),
@@ -188,9 +192,9 @@ impl LmuxApp {
             .px_2()
             .py_1()
             .border_t_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .text_size(px(11.))
-            .text_color(color(theme::MUTED))
+            .text_color(color(colors.muted))
             .child(
                 div()
                     .flex_1()
@@ -202,14 +206,14 @@ impl LmuxApp {
                     ))),
             )
             .children(note.map(|note| {
-                button("update-note", note)
-                    .text_color(color(theme::ACCENT))
+                button("update-note", note, cx)
+                    .text_color(color(colors.accent))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_settings(Section::Updates, window, cx)
                     }))
             }))
             .child(
-                button("settings", "Settings")
+                button("settings", "Settings", cx)
                     .text_size(px(12.))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_settings(Section::Appearance, window, cx)

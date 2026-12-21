@@ -11,7 +11,7 @@ use lmux_core::model::{Direction, Id, MoveSource, MoveTarget};
 use lmux_core::protocol::Command;
 
 use crate::app::LmuxApp;
-use crate::theme::{self, color};
+use crate::theme::{Theme, ThemeAccess, color};
 
 /// How close to the outer border a drop spans every pane.
 const EDGE: f32 = 22.0;
@@ -33,28 +33,28 @@ pub struct DraggedTab {
 }
 
 /// What follows the pointer.
-fn chip(label: SharedString) -> impl IntoElement {
+fn chip(colors: Theme, label: SharedString) -> impl IntoElement {
     div()
         .px_2()
         .py_1()
         .rounded_sm()
         .border_1()
-        .border_color(color(theme::ACCENT))
-        .bg(color(theme::SELECTED))
-        .text_color(color(theme::TEXT))
+        .border_color(color(colors.accent))
+        .bg(color(colors.selected))
+        .text_color(color(colors.text))
         .text_size(px(13.))
         .child(label)
 }
 
 impl Render for DraggedWorkspace {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        chip(self.label.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        chip(cx.theme(), self.label.clone())
     }
 }
 
 impl Render for DraggedTab {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        chip(self.label.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        chip(cx.theme(), self.label.clone())
     }
 }
 
@@ -214,6 +214,7 @@ impl LmuxApp {
 
     /// Wraps the terminal area so things can be dropped on it.
     pub fn drop_area(&mut self, body: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let zones = self.zones.clone();
         let preview = self.drop.filter(|_| cx.has_active_drag()).map(|drop| {
             let origin = drop.preview.origin - self.zones.borrow().area.origin;
@@ -228,9 +229,9 @@ impl LmuxApp {
                 .justify_center()
                 .rounded_md()
                 .border_2()
-                .border_color(color(theme::ACCENT))
-                .bg(color(theme::ACCENT).opacity(0.22))
-                .child(chip(describe(drop.target).into()))
+                .border_color(color(colors.accent))
+                .bg(color(colors.accent).opacity(0.22))
+                .child(chip(colors, describe(drop.target).into()))
         });
         div()
             .id("terminal-area")

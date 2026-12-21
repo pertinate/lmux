@@ -12,7 +12,7 @@ use lmux_core::protocol::{Command, Spawn};
 
 use crate::app::LmuxApp;
 use crate::panes::button;
-use crate::theme::{self, color};
+use crate::theme::{ThemeAccess, color};
 
 type Choose = Rc<dyn Fn(&mut LmuxApp, &mut Window, &mut Context<LmuxApp>)>;
 /// What a dialog was left holding.
@@ -461,6 +461,7 @@ impl LmuxApp {
     }
 
     pub fn render_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme();
         let menu = self.menu.as_ref()?;
         let rows: Vec<_> = menu
             .items
@@ -473,7 +474,7 @@ impl LmuxApp {
                     .px_3()
                     .py_1()
                     .cursor_pointer()
-                    .hover(|s| s.bg(color(theme::SELECTED)))
+                    .hover(|s| s.bg(color(colors.selected)))
                     .child(label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.menu = None;
@@ -487,9 +488,9 @@ impl LmuxApp {
             .occlude()
             .min_w(px(180.))
             .py_1()
-            .bg(color(theme::PANEL))
+            .bg(color(colors.panel))
             .border_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .rounded_md()
             .shadow_lg()
             .children(rows)
@@ -565,6 +566,7 @@ impl LmuxApp {
         field: &Field,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         let active = index == prompt.active;
         let cursor = if active { "\u{258f}" } else { "" };
         let input = div()
@@ -576,12 +578,12 @@ impl LmuxApp {
             .py_1()
             .rounded_sm()
             .border_1()
-            .border_color(color(if active { theme::ACCENT } else { theme::BORDER }))
-            .bg(color(theme::CHROME))
+            .border_color(color(if active { colors.accent } else { colors.border }))
+            .bg(color(colors.chrome))
             .cursor_text()
             .child(
                 div()
-                    .when(field.selected, |d| d.bg(color(theme::SELECTED)))
+                    .when(field.selected, |d| d.bg(color(colors.selected)))
                     .child(SharedString::from(format!("{}{cursor}", field.text))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -592,13 +594,13 @@ impl LmuxApp {
             }));
         let directory = prompt.directory_field == Some(index);
         let browse = directory.then(|| {
-            button("browse-directory", "Browse\u{2026}")
+            button("browse-directory", "Browse\u{2026}", cx)
                 .flex_none()
                 .on_click(cx.listener(move |this, _, _, cx| this.browse_directory(index, cx)))
         });
         let fill = directory.then(|| {
             div().flex().child(
-                button("use-directory", "Use the current terminal's directory")
+                button("use-directory", "Use the current terminal's directory", cx)
                     .text_size(px(11.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let cwd = this
@@ -625,7 +627,7 @@ impl LmuxApp {
                 field
                     .label
                     .clone()
-                    .map(|label| div().text_color(color(theme::MUTED)).child(label)),
+                    .map(|label| div().text_color(color(colors.muted)).child(label)),
             )
             .child(
                 div()
@@ -687,6 +689,7 @@ impl LmuxApp {
     }
 
     fn render_swatches(&self, chosen: &Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let choices = std::iter::once(None).chain(SWATCHES.iter().map(|&c| Some(c)));
         let swatches = choices.enumerate().map(|(index, tint)| {
             let value = tint.map(|t| format!("#{t:06x}"));
@@ -699,11 +702,11 @@ impl LmuxApp {
                 .size(px(22.))
                 .rounded_full()
                 .border_2()
-                .border_color(color(if picked { theme::TEXT } else { theme::PANEL }))
+                .border_color(color(if picked { colors.text } else { colors.panel }))
                 .cursor_pointer()
                 .map(|d| match tint {
                     Some(tint) => d.child(div().size(px(14.)).rounded_full().bg(color(tint))),
-                    None => d.text_color(color(theme::MUTED)).child("\u{2205}"),
+                    None => d.text_color(color(colors.muted)).child("\u{2205}"),
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(prompt) = &mut this.prompt {
@@ -716,12 +719,13 @@ impl LmuxApp {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_color(color(theme::MUTED)).child("Colour"))
+            .child(div().text_color(color(colors.muted)).child("Colour"))
             .child(div().flex().gap_1().children(swatches))
             .into_any_element()
     }
 
     pub fn render_prompt(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let colors = cx.theme();
         // Taken out so that its parts can be rendered with `&self`.
         let prompt = self.prompt.take()?;
         let fields: Vec<_> = prompt
@@ -744,9 +748,9 @@ impl LmuxApp {
             .flex_col()
             .gap_3()
             .p_4()
-            .bg(color(theme::PANEL))
+            .bg(color(colors.panel))
             .border_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .rounded_lg()
             .shadow_lg()
             .child(prompt.title.clone())
@@ -756,19 +760,19 @@ impl LmuxApp {
                 prompt
                     .error
                     .clone()
-                    .map(|error| div().text_color(color(theme::DANGER)).child(error)),
+                    .map(|error| div().text_color(color(colors.danger)).child(error)),
             )
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(button("prompt-cancel", "Cancel (Esc)").on_click(
+                    .child(button("prompt-cancel", "Cancel (Esc)", cx).on_click(
                         cx.listener(|this, _, window, cx| this.close_prompt(false, window, cx)),
                     ))
                     .child(
-                        button("prompt-accept", "OK (Enter)")
-                            .text_color(color(theme::ACCENT))
+                        button("prompt-accept", "OK (Enter)", cx)
+                            .text_color(color(colors.accent))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_prompt(true, window, cx)
                             })),
@@ -803,6 +807,7 @@ impl LmuxApp {
     }
 
     pub fn render_notifications(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let rows: Vec<_> = self
             .state
             .notifications
@@ -823,10 +828,10 @@ impl LmuxApp {
                     .py_1p5()
                     .cursor_pointer()
                     .border_b_1()
-                    .border_color(color(theme::BORDER))
+                    .border_color(color(colors.border))
                     .border_l_2()
-                    .when(n.unread, |d| d.bg(color(theme::HOVER)))
-                    .hover(|s| s.bg(color(theme::SELECTED)))
+                    .when(n.unread, |d| d.bg(color(colors.hover)))
+                    .hover(|s| s.bg(color(colors.selected)))
                     .child(
                         div()
                             .flex()
@@ -835,13 +840,13 @@ impl LmuxApp {
                             .child(
                                 div()
                                     .truncate()
-                                    .when(n.unread, |d| d.text_color(color(theme::ACCENT)))
+                                    .when(n.unread, |d| d.text_color(color(colors.accent)))
                                     .child(SharedString::from(n.title.clone())),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_color(color(theme::MUTED))
+                                    .text_color(color(colors.muted))
                                     .child(SharedString::from(age(n.time))),
                             ),
                     )
@@ -854,7 +859,7 @@ impl LmuxApp {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(color(theme::MUTED))
+                            .text_color(color(colors.muted))
                             .child(SharedString::from(workspace)),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -870,7 +875,7 @@ impl LmuxApp {
             .flex()
             .flex_col()
             .border_l_1()
-            .border_color(color(theme::BORDER))
+            .border_color(color(colors.border))
             .child(
                 div()
                     .flex()
@@ -880,16 +885,16 @@ impl LmuxApp {
                     .px_3()
                     .h(px(34.))
                     .border_b_1()
-                    .border_color(color(theme::BORDER))
+                    .border_color(color(colors.border))
                     .child("Notifications")
                     .child(
                         div()
                             .flex()
                             .gap_1()
-                            .child(button("clear-notifications", "Clear").on_click(
+                            .child(button("clear-notifications", "Clear", cx).on_click(
                                 cx.listener(|this, _, _, _| this.send(Command::ClearNotifications)),
                             ))
-                            .child(button("close-notifications", "\u{00d7}").on_click(
+                            .child(button("close-notifications", "\u{00d7}", cx).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.notifications_open = false;
                                     cx.notify();
@@ -904,7 +909,7 @@ impl LmuxApp {
                     .min_h_0()
                     .overflow_y_scroll()
                     .when(empty, |d| {
-                        d.p_3().text_color(color(theme::MUTED)).child("Nothing yet")
+                        d.p_3().text_color(color(colors.muted)).child("Nothing yet")
                     })
                     .children(rows),
             )

@@ -1,28 +1,11 @@
-use gpui::{Global, Hsla, SharedString, rgb};
+use gpui::{App, Context, Global, Hsla, SharedString, rgb};
 use lmux_core::config::Config;
 
-pub const CHROME: u32 = 0x101216;
-pub const PANEL: u32 = 0x1b1e25;
-pub const HOVER: u32 = 0x1f232b;
-pub const SELECTED: u32 = 0x272d39;
-pub const BORDER: u32 = 0x2a2f39;
-pub const TEXT: u32 = 0xd4d7de;
-pub const MUTED: u32 = 0x7f8696;
-pub const ACCENT: u32 = 0x6ea8fe;
-pub const WARNING: u32 = 0xe5c06e;
-pub const DANGER: u32 = 0xe5646e;
-pub const OK: u32 = 0x8fcf7a;
+pub use lmux_core::theme::{Color, Theme, parse_color};
 
-pub fn color(value: u32) -> Hsla {
+/// A theme colour, for GPUI.
+pub fn color(value: Color) -> Hsla {
     rgb(value).into()
-}
-
-/// Parses `#rrggbb`.
-pub fn parse_color(text: &str) -> Option<u32> {
-    let hex = text.strip_prefix('#')?;
-    (hex.len() == 6)
-        .then(|| u32::from_str_radix(hex, 16).ok())
-        .flatten()
 }
 
 /// Display settings shared by every terminal.
@@ -34,6 +17,10 @@ pub struct Settings {
     pub default_font_size: f32,
     pub scrollback_lines: usize,
     pub check_for_updates: bool,
+    /// Colours to draw with.
+    pub theme: Theme,
+    /// Why the theme is not the one the config asks for, if it is not.
+    pub theme_error: Option<SharedString>,
     /// The settings as saved, for editing.
     pub config: Config,
 }
@@ -48,6 +35,7 @@ impl Settings {
             config.font_family.clone()
         };
         let font_size = config.font_size.clamp(6.0, 72.0);
+        let (theme, theme_error) = lmux_core::theme::resolve_quietly(&config.theme);
         Self {
             font_family: font_family.into(),
             icon_font: icon_font(installed_fonts),
@@ -55,8 +43,27 @@ impl Settings {
             default_font_size: font_size,
             scrollback_lines: config.scrollback_lines,
             check_for_updates: config.check_for_updates,
+            theme,
+            theme_error: theme_error.map(SharedString::from),
             config: config.clone(),
         }
+    }
+}
+
+/// The theme in effect, from any GPUI context. Read it as `cx.theme()`.
+pub trait ThemeAccess {
+    fn theme(&self) -> Theme;
+}
+
+impl ThemeAccess for App {
+    fn theme(&self) -> Theme {
+        self.global::<Settings>().theme
+    }
+}
+
+impl<T> ThemeAccess for Context<'_, T> {
+    fn theme(&self) -> Theme {
+        self.global::<Settings>().theme
     }
 }
 

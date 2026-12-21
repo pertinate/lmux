@@ -23,12 +23,11 @@ use gpui::{
 };
 use lmux_core::keys::{self, Mods};
 use lmux_core::model::Id;
-use lmux_core::palette;
 use lmux_core::protocol::{Command, encode_bytes};
 
 use crate::backend::Backend;
 use crate::input::{self, MouseReport};
-use crate::theme::{self, Settings};
+use crate::theme::{Settings, Theme, ThemeAccess, color};
 
 actions!(
     terminal,
@@ -739,7 +738,7 @@ impl TerminalView {
         }
     }
 
-    fn rgb_of(&self, color: Color) -> u32 {
+    fn rgb_of(&self, colors: Theme, color: Color) -> u32 {
         let index = match color {
             Color::Spec(c) => return (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
             Color::Indexed(i) => i as usize,
@@ -747,17 +746,17 @@ impl TerminalView {
         };
         match self.term.colors()[index] {
             Some(c) => (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
-            None => palette::indexed(index),
+            None => colors.indexed(index),
         }
     }
 
     /// Foreground, and background if it differs from the terminal's.
-    fn cell_colors(&self, cell: &Cell) -> (u32, Option<u32>) {
-        let mut fg = self.rgb_of(cell.fg);
+    fn cell_colors(&self, colors: Theme, cell: &Cell) -> (u32, Option<u32>) {
+        let mut fg = self.rgb_of(colors, cell.fg);
         if cell.flags.contains(Flags::DIM) {
-            fg = palette::dim(fg);
+            fg = lmux_core::theme::dim(fg);
         }
-        let mut bg = self.rgb_of(cell.bg);
+        let mut bg = self.rgb_of(colors, cell.bg);
         let plain = cell.bg == Color::Named(NamedColor::Background);
         if cell.flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
@@ -785,6 +784,7 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Painted {
+        let colors = cx.theme();
         let font_size = px(cx.global::<Settings>().font_size);
         let base = Self::font(cx);
         let text_system = window.text_system().clone();
@@ -836,9 +836,9 @@ impl TerminalView {
             if indexed.point == cursor_point {
                 cursor_cell = Some((column, row, cell.clone()));
             }
-            let (mut fg, mut bg) = self.cell_colors(cell);
+            let (mut fg, mut bg) = self.cell_colors(colors, cell);
             if selection.is_some_and(|s| s.contains(indexed.point)) {
-                bg = Some(palette::SELECTION);
+                bg = Some(colors.selection);
             }
             if let Some(bg) = bg {
                 let width = if cell.flags.contains(Flags::WIDE_CHAR) {
@@ -863,7 +863,7 @@ impl TerminalView {
                 continue;
             }
             if cell.flags.contains(Flags::HIDDEN) {
-                fg = bg.unwrap_or(palette::BACKGROUND);
+                fg = bg.unwrap_or(colors.background);
             }
             let style = Style {
                 fg,
@@ -921,7 +921,7 @@ impl TerminalView {
                     if style.italic {
                         font.style = FontStyle::Italic;
                     }
-                    let color = theme::color(style.fg);
+                    let color = color(style.fg);
                     TextRun {
                         len: *len,
                         font,
@@ -961,7 +961,7 @@ impl TerminalView {
             ));
             if shape_kind == CursorShape::Block && under.c != ' ' && under.c != '\t' {
                 let style = Style {
-                    fg: palette::BACKGROUND,
+                    fg: colors.background,
                     bold: under.flags.contains(Flags::BOLD),
                     italic: under.flags.contains(Flags::ITALIC),
                     underline: false,
@@ -975,7 +975,7 @@ impl TerminalView {
             // Composition preview.
             if !self.marked.is_empty() {
                 let style = Style {
-                    fg: palette::BACKGROUND,
+                    fg: colors.background,
                     bold: false,
                     italic: false,
                     underline: true,
@@ -1002,18 +1002,18 @@ impl TerminalView {
                 size(px(SCROLLBAR - 4.0), px(height)),
             );
             let opacity = if active { 0.8 } else { 0.4 };
-            (thumb, theme::color(theme::MUTED).opacity(opacity))
+            (thumb, color(colors.muted).opacity(opacity))
         });
 
         Painted {
             scrollbar,
             backgrounds: backgrounds
                 .into_iter()
-                .map(|(row, start, end, color)| {
+                .map(|(row, start, end, tint)| {
                     let width = cell_width * (end - start) as f32;
                     (
                         Bounds::new(at(start, row), size(width, line_height)),
-                        theme::color(color),
+                        color(tint),
                     )
                 })
                 .collect(),
@@ -1029,6 +1029,7 @@ impl TerminalView {
 }
 
 fn paint(painted: Painted, window: &mut Window, cx: &mut App) {
+    let colors = cx.theme();
     for (bounds, color) in painted.backgrounds {
         window.paint_quad(fill(bounds, color));
     }
@@ -1044,7 +1045,7 @@ fn paint(painted: Painted, window: &mut Window, cx: &mut App) {
             eprintln!("lmux-app: painting text: {err}");
         }
     };
-    let cursor_color = theme::color(palette::CURSOR);
+    let cursor_color = color(colors.cursor);
     for (origin, line) in &painted.lines {
         draw(*origin, line, window, cx);
     }
@@ -1077,13 +1078,14 @@ fn paint(painted: Painted, window: &mut Window, cx: &mut App) {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme();
         let view: Entity<Self> = cx.entity();
         let focus = self.focus.clone();
         let layout_view = view.clone();
         div()
             .size_full()
             .overflow_hidden()
-            .bg(theme::color(palette::BACKGROUND))
+            .bg(color(colors.background))
             .track_focus(&self.focus)
             .key_context("Terminal")
             .cursor_text()

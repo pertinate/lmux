@@ -61,6 +61,14 @@ pub fn config_file() -> PathBuf {
     })
 }
 
+/// Themes the user has written, one file each, beside the config file.
+pub fn themes_dir() -> PathBuf {
+    let mut dir = config_file();
+    dir.pop();
+    dir.push("themes");
+    dir
+}
+
 /// Replaces a leading `~` with the home directory.
 pub fn expand_home(path: &Path) -> PathBuf {
     match path.strip_prefix("~") {

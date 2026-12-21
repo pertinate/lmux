@@ -14,7 +14,7 @@ use lmux_core::protocol::{Command, Message, Spawn, decode_bytes, encode_bytes, l
 use serde_json::{Value, json};
 
 use crate::history::{Frame, History, replace_file};
-use crate::osc::Notice;
+use crate::osc::{Notice, Phase, Status};
 use crate::server::{ClientHandle, ClientId};
 use crate::terminal::{Effects, Io, Launch, Terminal};
 
@@ -44,6 +44,8 @@ pub struct Inner {
     pub shutting_down: bool,
     /// Reread when a client changes it.
     pub config: Config,
+    /// Colours for the terminals opened under `config`.
+    pub theme: lmux_core::theme::Theme,
 }
 
 impl Inner {
@@ -128,6 +130,7 @@ impl Daemon {
                 state_changed: false,
                 unsaved: false,
                 shutting_down: false,
+                theme: lmux_core::theme::resolve(&config.theme),
                 config,
             }),
             changed: Condvar::new(),
@@ -200,7 +203,7 @@ impl Daemon {
         history: Option<History>,
     ) -> Result<()> {
         let surface = launch.surface;
-        let (terminal, io) = Terminal::spawn(&inner.config, launch, history)?;
+        let (terminal, io) = Terminal::spawn(&inner.config, inner.theme, launch, history)?;
         inner.terminals.insert(surface, terminal);
         let Io { reader, mut child } = io;
         let daemon = self.clone();
@@ -276,8 +279,92 @@ impl Daemon {
                 inner.touch();
             }
         }
-        for notice in effects.notices {
+        let config = &inner.config;
+        let (cwd, progress, notices) = (
+            config.osc_cwd,
+            config.osc_progress,
+            config.osc_notifications,
+        );
+        if let Some(dir) = effects.cwd.filter(|d| cwd && d.is_dir())
+            && let Some(s) = inner.state.surface_mut(surface)
+            && s.cwd != dir
+        {
+            s.cwd = dir;
+            inner.touch();
+        }
+        if let Some(progress) = effects.progress.filter(|_| progress)
+            && let Some(at) = inner.state.locate(surface)
+            && let Some(ws) = inner.state.workspace_mut(at.workspace)
+        {
+            ws.progress = progress.map(|value| Progress { value, label: None });
+        }
+        if inner.config.program_status {
+            if effects.status_query
+                && let Some(t) = inner.terminals.get(&surface)
+            {
+                t.write(crate::osc::QUERY_REPLY.to_vec());
+            }
+            for status in effects.statuses {
+                Self::report_status(inner, surface, status);
+            }
+            for notice in effects.status_notices {
+                self.notify(inner, surface, notice, false);
+            }
+        }
+        for notice in effects.notices.into_iter().filter(|_| notices) {
             self.notify(inner, surface, notice, false);
+        }
+    }
+
+    /// Shows a program's OSC 7501 status in its workspace's status list and
+    /// progress bar.
+    fn report_status(inner: &mut Inner, surface: Id, status: Status) {
+        let Some(at) = inner.state.locate(surface) else {
+            return;
+        };
+        // Colour entries from the theme, so they suit it.
+        let theme = inner.theme;
+        let Some(ws) = inner.state.workspace_mut(at.workspace) else {
+            return;
+        };
+        let key = clip(format!("7501:{}", status.key), 64);
+        let (color, show) = match status.state {
+            Phase::Clear => (None, false),
+            Phase::Idle => (None, true),
+            Phase::Working => (Some(theme.accent), true),
+            Phase::Blocked => (Some(theme.warning), true),
+            Phase::Done => (Some(theme.ok), true),
+            Phase::Error => (Some(theme.danger), true),
+        };
+        let label = if status.msg.is_empty() {
+            status.title.clone()
+        } else {
+            status.msg.clone()
+        };
+        if !show {
+            ws.status.remove(&key);
+        } else if ws.status.len() < 32 || ws.status.contains_key(&key) {
+            let value = match (status.state, label.is_empty()) {
+                (_, false) => format!("{}: {label}", status.state.name()),
+                (_, true) => status.state.name().to_string(),
+            };
+            ws.status.insert(
+                key,
+                StatusEntry {
+                    value: clip(value, 200),
+                    color: color.map(|c| format!("#{c:06x}")),
+                },
+            );
+        }
+        match (status.state, status.progress) {
+            (Phase::Working | Phase::Blocked, Some(p)) => {
+                ws.progress = Some(Progress {
+                    value: f32::from(p) / 100.0,
+                    label: (!label.is_empty()).then(|| clip(label, 100)),
+                });
+            }
+            (Phase::Working | Phase::Blocked, None) => {}
+            _ => ws.progress = None,
         }
     }
 
@@ -895,6 +982,7 @@ impl Daemon {
             }
             Command::ReloadConfig => {
                 inner.config = Config::load();
+                inner.theme = lmux_core::theme::resolve(&inner.config.theme);
                 Value::Null
             }
             Command::ClearNotifications => {

@@ -5,9 +5,9 @@ pub mod config;
 pub mod ipc;
 pub mod keys;
 pub mod model;
-pub mod palette;
 pub mod paths;
 pub mod protocol;
+pub mod theme;
 
 /// The version of this build. Release builds are numbered by CI, which sets
 /// `LMUX_VERSION`; other builds report the version in `Cargo.toml`.

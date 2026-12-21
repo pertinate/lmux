@@ -16,10 +16,11 @@ use alacritty_terminal::{Term, event};
 use anyhow::{Context, Result};
 use lmux_core::config::Config;
 use lmux_core::model::Id;
+use lmux_core::theme::Theme;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use crate::history::{Frame, History};
-use crate::osc::Scanner;
+use crate::osc::{Scanner, Seen};
 
 /// Written after restored history. It undoes modes a dead program may have left
 /// on (alternate screen, mouse reporting, …) without moving the cursor.
@@ -56,6 +57,9 @@ impl Dimensions for Size {
 }
 
 pub struct Terminal {
+    /// Colours to answer queries with. Terminals opened after a theme change
+    /// get the new one; the rest keep theirs.
+    theme: Theme,
     emulator: Term<Proxy>,
     events: Receiver<event::Event>,
     parser: Processor,
@@ -74,6 +78,13 @@ pub struct Terminal {
 pub struct Effects {
     pub title: Option<String>,
     pub notices: Vec<crate::osc::Notice>,
+    pub statuses: Vec<crate::osc::Status>,
+    pub status_notices: Vec<crate::osc::Notice>,
+    /// An OSC 7501 support query is waiting for a reply.
+    pub status_query: bool,
+    pub cwd: Option<std::path::PathBuf>,
+    /// `Some(None)` removes the progress bar.
+    pub progress: Option<Option<f32>>,
 }
 
 /// The parts of a new terminal that run on their own threads.
@@ -157,7 +168,12 @@ fn emulator(config: &Config, cols: u16, rows: u16) -> (Term<Proxy>, Receiver<eve
 
 impl Terminal {
     /// Replays any saved history, then starts a shell.
-    pub fn spawn(config: &Config, launch: Launch, saved: Option<History>) -> Result<(Self, Io)> {
+    pub fn spawn(
+        config: &Config,
+        theme: Theme,
+        launch: Launch,
+        saved: Option<History>,
+    ) -> Result<(Self, Io)> {
         let cap = config.history_megabytes.saturating_mul(1 << 20);
         let history = saved.unwrap_or_else(|| History::new(80, 24, cap));
         let (cols, rows) = history.size();
@@ -208,6 +224,7 @@ impl Terminal {
         while events.try_recv().is_ok() {}
 
         let mut terminal = Self {
+            theme,
             emulator,
             events,
             parser,
@@ -242,7 +259,16 @@ impl Terminal {
         self.history.push_output(data);
         self.parser.advance(&mut self.emulator, data);
         let mut effects = self.drain_events();
-        effects.notices = self.scanner.feed(data);
+        for seen in self.scanner.feed(data) {
+            match seen {
+                Seen::Notice(n) => effects.notices.push(n),
+                Seen::Status(s) => effects.statuses.push(s),
+                Seen::Cwd(dir) => effects.cwd = Some(dir),
+                Seen::Progress(p) => effects.progress = Some(p),
+                Seen::StatusNotice(n) => effects.status_notices.push(n),
+                Seen::Query => effects.status_query = true,
+            }
+        }
         effects
     }
 
@@ -266,7 +292,7 @@ impl Terminal {
                 Event::PtyWrite(text) => self.write(text.into_bytes()),
                 Event::ColorRequest(index, reply) => {
                     let color = self.emulator.colors()[index].unwrap_or_else(|| {
-                        let c = lmux_core::palette::indexed(index);
+                        let c = self.theme.indexed(index);
                         Rgb {
                             r: (c >> 16) as u8,
                             g: (c >> 8) as u8,

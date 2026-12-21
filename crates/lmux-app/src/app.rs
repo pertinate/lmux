@@ -17,7 +17,7 @@ use crate::drag::{DraggedTab, DraggedWorkspace, Drop, Zones};
 use crate::overlay::{Menu, Prompt};
 use crate::settings_ui::{Section, SettingsDialog};
 use crate::terminal_view::{self, Activated, TerminalView};
-use crate::theme::{self, Settings};
+use crate::theme::{Settings, ThemeAccess, color};
 use crate::toasts::Toasts;
 use crate::updates_ui::UpdateStatus;
 
@@ -596,11 +596,12 @@ impl LmuxApp {
 
 impl Render for LmuxApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme();
         let root = div()
             .size_full()
             .flex()
-            .bg(theme::color(theme::CHROME))
-            .text_color(theme::color(theme::TEXT))
+            .bg(color(colors.chrome))
+            .text_color(color(colors.text))
             .text_size(px(13.))
             .on_mouse_move(cx.listener(Self::drag_split))
             .on_mouse_up(

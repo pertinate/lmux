@@ -9,24 +9,30 @@ use lmux_core::protocol::{Command, Spawn};
 
 use crate::app::{LmuxApp, SplitDrag};
 use crate::drag::DraggedTab;
-use crate::theme::{self, color};
+use crate::theme::{ThemeAccess, color};
 
 const DIVIDER: f32 = 5.0;
 
 /// A small clickable label used in tab bars and headers.
-pub fn button(id: impl Into<gpui::ElementId>, label: &'static str) -> gpui::Stateful<gpui::Div> {
+pub fn button(
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    cx: &impl ThemeAccess,
+) -> gpui::Stateful<gpui::Div> {
+    let colors = cx.theme();
     div()
         .id(id)
         .px_1p5()
         .rounded_sm()
         .cursor_pointer()
-        .text_color(color(theme::MUTED))
-        .hover(|s| s.bg(color(theme::SELECTED)).text_color(color(theme::TEXT)))
+        .text_color(color(colors.muted))
+        .hover(|s| s.bg(color(colors.selected)).text_color(color(colors.text)))
         .child(label)
 }
 
 impl LmuxApp {
     pub fn render_main(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         let body = match self.state.active() {
             Some(ws) => {
                 let focused = ws.focused_pane;
@@ -42,11 +48,11 @@ impl LmuxApp {
                 .items_center()
                 .justify_center()
                 .p_2()
-                .bg(color(theme::PANEL))
+                .bg(color(colors.panel))
                 .child("Disconnected from the lmux daemon.")
                 .child(
-                    button("reconnect", "Reconnect")
-                        .text_color(color(theme::ACCENT))
+                    button("reconnect", "Reconnect", cx)
+                        .text_color(color(colors.accent))
                         .on_click(cx.listener(|this, _, window, cx| this.reconnect(window, cx))),
                 )
         });
@@ -57,12 +63,12 @@ impl LmuxApp {
                 .items_center()
                 .justify_center()
                 .p_2()
-                .bg(color(theme::PANEL))
-                .text_color(color(theme::WARNING))
+                .bg(color(colors.panel))
+                .text_color(color(colors.warning))
                 .child("The lmux daemon is from an older build; some features will fail.")
                 .child(
-                    button("restart-daemon", "Restart it\u{2026}")
-                        .text_color(color(theme::ACCENT))
+                    button("restart-daemon", "Restart it\u{2026}", cx)
+                        .text_color(color(colors.accent))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.confirm_restart(window, cx)),
                         ),
@@ -76,15 +82,17 @@ impl LmuxApp {
                 .gap_3()
                 .px_3()
                 .py_1()
-                .bg(color(theme::PANEL))
-                .text_color(color(theme::DANGER))
+                .bg(color(colors.panel))
+                .text_color(color(colors.danger))
                 .child(SharedString::from(message))
-                .child(button("dismiss-error", "\u{00d7}").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.error = None;
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    button("dismiss-error", "\u{00d7}", cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.error = None;
+                            cx.notify();
+                        },
+                    )),
+                )
         });
         div()
             .flex_1()
@@ -101,6 +109,7 @@ impl LmuxApp {
     }
 
     fn render_empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme();
         div()
             .size_full()
             .flex()
@@ -108,11 +117,11 @@ impl LmuxApp {
             .gap_3()
             .items_center()
             .justify_center()
-            .text_color(color(theme::MUTED))
+            .text_color(color(colors.muted))
             .child("No workspaces open")
             .child(
-                button("empty-new", "New workspace  (Ctrl+Shift+N)")
-                    .text_color(color(theme::ACCENT))
+                button("empty-new", "New workspace  (Ctrl+Shift+N)", cx)
+                    .text_color(color(colors.accent))
                     .on_click(cx.listener(|this, _, _, _| this.new_workspace(None))),
             )
             .into_any_element()
@@ -125,6 +134,7 @@ impl LmuxApp {
         single: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         match node {
             Node::Pane(pane) => self.render_pane(pane, pane.id == focused, single, cx),
             Node::Split {
@@ -148,8 +158,8 @@ impl LmuxApp {
                 let divider = div()
                     .id(("divider", split as usize))
                     .flex_none()
-                    .bg(color(theme::BORDER))
-                    .hover(|s| s.bg(color(theme::ACCENT)))
+                    .bg(color(colors.border))
+                    .hover(|s| s.bg(color(colors.accent)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -235,6 +245,7 @@ impl LmuxApp {
         single: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = cx.theme();
         let pane_id = pane.id;
         let active = pane.active_surface().map(|s| s.id);
         let unread = |surface: Id| {
@@ -244,83 +255,83 @@ impl LmuxApp {
                 .any(|n| n.unread && n.surface == surface)
         };
         let ringing = pane.surfaces.iter().any(|s| unread(s.id));
-        let tabs: Vec<_> =
-            pane.surfaces
-                .iter()
-                .map(|s| {
-                    let id = s.id;
-                    let selected = Some(id) == active;
-                    div()
-                        .id(("tab", id as usize))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_1p5()
-                        .h_full()
-                        .max_w(px(220.))
-                        .px_2()
-                        .cursor_pointer()
-                        .on_drag(
-                            DraggedTab {
-                                surface: id,
-                                label: s.label().into(),
-                            },
-                            |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+        let tabs: Vec<_> = pane
+            .surfaces
+            .iter()
+            .map(|s| {
+                let id = s.id;
+                let selected = Some(id) == active;
+                div()
+                    .id(("tab", id as usize))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .h_full()
+                    .max_w(px(220.))
+                    .px_2()
+                    .cursor_pointer()
+                    .on_drag(
+                        DraggedTab {
+                            surface: id,
+                            label: s.label().into(),
+                        },
+                        |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+                    )
+                    .border_b_2()
+                    .border_color(color(if selected && focused {
+                        colors.accent
+                    } else if selected {
+                        colors.muted
+                    } else {
+                        colors.chrome
+                    }))
+                    .when(!selected, |d| d.text_color(color(colors.muted)))
+                    .hover(|s| s.bg(color(colors.hover)))
+                    .when(unread(id), |d| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .size(px(7.))
+                                .rounded_full()
+                                .bg(color(colors.accent)),
                         )
-                        .border_b_2()
-                        .border_color(color(if selected && focused {
-                            theme::ACCENT
-                        } else if selected {
-                            theme::MUTED
-                        } else {
-                            theme::CHROME
-                        }))
-                        .when(!selected, |d| d.text_color(color(theme::MUTED)))
-                        .hover(|s| s.bg(color(theme::HOVER)))
-                        .when(unread(id), |d| {
-                            d.child(
-                                div()
-                                    .flex_none()
-                                    .size(px(7.))
-                                    .rounded_full()
-                                    .bg(color(theme::ACCENT)),
-                            )
-                        })
-                        .child(div().truncate().child(SharedString::from(s.label())))
-                        .child(button(("close-tab", id as usize), "\u{00d7}").on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.send(Command::CloseSurface { surface: id });
-                                cx.stop_propagation();
-                            }),
-                        ))
-                        .on_click(
-                            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                                this.focus_surface(id, window, cx);
-                                if event.click_count() == 2 {
-                                    this.prompt_rename_surface(id, window, cx);
-                                }
-                            }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                this.open_tab_menu(id, event.position, cx)
-                            }),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |this, _, _, _| {
-                                this.send(Command::CloseSurface { surface: id })
-                            }),
-                        )
-                })
-                .collect();
+                    })
+                    .child(div().truncate().child(SharedString::from(s.label())))
+                    .child(button(("close-tab", id as usize), "\u{00d7}", cx).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.send(Command::CloseSurface { surface: id });
+                            cx.stop_propagation();
+                        }),
+                    ))
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.focus_surface(id, window, cx);
+                            if event.click_count() == 2 {
+                                this.prompt_rename_surface(id, window, cx);
+                            }
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.open_tab_menu(id, event.position, cx)
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, _, _| {
+                            this.send(Command::CloseSurface { surface: id })
+                        }),
+                    )
+            })
+            .collect();
         let bar = div()
             .flex()
             .flex_none()
             .items_center()
             .h(px(30.))
-            .bg(color(theme::CHROME))
+            .bg(color(colors.chrome))
             .child(
                 div()
                     .id(("tabs", pane_id as usize))
@@ -338,7 +349,7 @@ impl LmuxApp {
                     .gap_1()
                     .px_1()
                     .child(
-                        button(("new-tab", pane_id as usize), "+").on_click(cx.listener(
+                        button(("new-tab", pane_id as usize), "+", cx).on_click(cx.listener(
                             move |this, _, _, _| {
                                 this.send(Command::NewSurface {
                                     workspace: None,
@@ -349,23 +360,23 @@ impl LmuxApp {
                         )),
                     )
                     .child(
-                        button(("split-right", pane_id as usize), "\u{25eb}").on_click(
+                        button(("split-right", pane_id as usize), "\u{25eb}", cx).on_click(
                             cx.listener(move |this, _, _, _| this.split(active, Direction::Right)),
                         ),
                     )
                     .child(
-                        button(("split-down", pane_id as usize), "\u{2b13}").on_click(
+                        button(("split-down", pane_id as usize), "\u{2b13}", cx).on_click(
                             cx.listener(move |this, _, _, _| this.split(active, Direction::Down)),
                         ),
                     ),
             );
         // The ring marks a pane that wants attention.
         let ring = if ringing {
-            theme::ACCENT
+            colors.accent
         } else if focused && !single {
-            theme::SELECTED
+            colors.selected
         } else {
-            theme::CHROME
+            colors.chrome
         };
         let zones = self.zones.clone();
         div()
